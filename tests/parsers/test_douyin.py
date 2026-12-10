@@ -131,7 +131,9 @@ async def test_video_uses_probe_result_or_play_address(
 
 
 def test_configured_ttwid_is_reused_for_share_page(make_parser):
-    parser = make_parser(DouyinParser, cookies="sessionid=test; ttwid=ttwid_from_config")
+    parser = make_parser(
+        DouyinParser, cookies="sessionid=test; ttwid=ttwid_from_config"
+    )
 
     assert parser._has_ttwid() is True
     headers = parser._sync_headers_for_url(

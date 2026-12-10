@@ -166,7 +166,7 @@ async def test_short_link_redirects_to_discovery_when_explore_has_no_note(
     assert downloader.download_img.call_args.args == (image,)
     assert http.get.call_args_list == [
         call(short_url, headers=parser.ios_headers, allow_redirects=False, proxy=None),
-        call(EXPLORE.url, headers=parser.headers),
+        call(EXPLORE.url, headers=parser.headers, allow_redirects=True),
         call(DISCOVERY_URL, headers=parser.ios_headers, allow_redirects=True),
     ]
 

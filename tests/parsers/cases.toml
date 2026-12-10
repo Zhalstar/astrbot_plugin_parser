@@ -302,3 +302,119 @@ url = "https://www.zhihu.com/question/22164041/answer/148128347"
 [zhihu.pin]
 desc = "从想法 API 提取正文和图片。"
 url = "https://www.zhihu.com/pin/2064649194275714554"
+
+[fanqie.book]
+desc = "番茄小说公开作品详情。"
+url = "https://fanqienovel.com/page/7638459797838236696"
+
+[github.repository]
+desc = "GitHub 公开仓库主页。"
+url = "https://github.com/AstrBotDevs/AstrBot"
+
+[github.issue]
+desc = "Issue 地址不应命中仓库主页解析。"
+url = "https://github.com/AstrBotDevs/AstrBot/issues/1"
+reject = true
+webui = false
+
+[tieba.thread]
+desc = "植物大战僵尸吧公开帖子《轨道读本提要 V3.0》。"
+url = "https://tieba.baidu.com/p/5288403187"
+
+[wechat_article.public_article]
+desc = "微信公众号技术文章，讲解 DeepSeek-R1 使用的 GRPO 强化学习算法。"
+url = "https://mp.weixin.qq.com/s/rG9cRYqHIwTc7-bR2qCIEg"
+
+[bilibili.bangumi_episode]
+desc = "B 站番剧分集介绍。"
+url = "https://www.bilibili.com/bangumi/play/ep812"
+webui = false
+
+[douyin.live_room]
+desc = "抖音直播间信息。"
+url = "https://live.douyin.com/98765"
+webui = false
+
+[qqchannel.phira_post]
+desc = "Phira 频道公开帖子，包含视频。"
+url = "https://pd.qq.com/g/r48eajexth/post/B_0498d869e7f90d001441152208621974300X60"
+live = true
+media = "video"
+
+[steam.store]
+desc = "《喵喵争霸》Steam 商店页，包含截图和预告片。"
+url = "https://store.steampowered.com/app/3998900/"
+
+[v2ex.topic]
+desc = "V2EX 公开主题。"
+url = "https://www.v2ex.com/t/1246997"
+
+[hupu.thread]
+desc = "虎扑 LPL 公开赛后主帖。"
+url = "https://bbs.hupu.com/644506852.html"
+
+[hupu.mobile]
+desc = "虎扑 NBA 公开主帖的移动端链接。"
+url = "https://m.hupu.com/bbs/37927471.html"
+
+[cnblogs.article]
+desc = "博客园 TreeSet 源码分析文章。"
+url = "https://www.cnblogs.com/skywang12345/p/3311268.html"
+
+[toutiao.article]
+desc = "今日头条公开文章。"
+url = "https://m.toutiao.com/article/6863086363596554759/"
+
+[toutiao.short]
+desc = "今日头条文章分享短链。"
+url = "https://m.toutiao.com/is/JuyAptG"
+
+[toutiao.video]
+desc = "今日头条公开游戏视频。"
+url = "https://m.toutiao.com/video/7711527149354385955/"
+live = true
+media = "video"
+
+[douban.movie]
+desc = "《肖申克的救赎》豆瓣电影条目。"
+url = "https://movie.douban.com/subject/1292052/"
+live = true
+media = "img"
+
+[douban.book]
+desc = "《小王子》豆瓣图书条目。"
+url = "https://book.douban.com/subject/1084336/"
+
+[csdn.article]
+desc = "CSDN 账号管理规范公开博客文章。"
+url = "https://blog.csdn.net/blogdevteam/article/details/126135357"
+live = true
+
+[gitee.repository]
+desc = "OpenHarmony 文档公开仓库。"
+url = "https://gitee.com/openharmony/docs"
+
+[gitee.issue]
+desc = "OpenHarmony 文档公开 Issue。"
+url = "https://gitee.com/openharmony/docs/issues/ICK440"
+live = true
+
+[gitlab.project]
+desc = "GitLab 的公共项目。"
+url = "https://gitlab.com/gitlab-org/gitlab"
+
+[gitlab.issue]
+desc = "GitLab 公开 Issue，访问后会跳转到 Work Item。"
+url = "https://gitlab.com/gitlab-org/gitlab/-/issues/1"
+live = true
+
+[gitlab.work_item]
+desc = "GitLab 公开 Issue 的新版 Work Item 链接。"
+url = "https://gitlab.com/gitlab-org/gitlab/-/work_items/1"
+webui = false
+
+[gitlab.merge_request]
+desc = "合并请求不能误判为仓库。"
+url = "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/1"
+reject = true
+webui = false

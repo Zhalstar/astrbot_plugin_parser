@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from data.plugins.astrbot_plugin_parser.core.models import (
     Platform,
     SearchResult,
@@ -50,7 +51,7 @@ async def test_search_uses_fallback_and_returns_serializable_candidates():
 @pytest.mark.asyncio
 async def test_parse_and_send_delegates_to_service_and_sender():
     parsed_result = object()
-    event = object()
+    event = Mock(spec=AstrMessageEvent)
     service = Mock()
     service.parse_url = AsyncMock(return_value=parsed_result)
     sender = Mock()

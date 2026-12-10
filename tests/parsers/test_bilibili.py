@@ -18,6 +18,7 @@ from bilibili_api.video import (
     VideoStreamDownloadURL,
 )
 
+from data.plugins.astrbot_plugin_parser.core.exception import DownloadException
 from data.plugins.astrbot_plugin_parser.core.models import MediaSource
 from data.plugins.astrbot_plugin_parser.core.parsers.bilibili import BilibiliParser
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
@@ -101,9 +102,9 @@ async def test_live_room_extracts_host_and_preview_images(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", case_params("bilibili", "direct_part", "shared_part"))
-@pytest.mark.parametrize("with_audio", [False, True], ids=["mp4", "dash"])
+@pytest.mark.parametrize("mode", ["mp4", "dash", "html5-fallback"])
 async def test_bv_url_selects_requested_part(
-    case: Case, with_audio, make_parser, monkeypatch, downloader, tmp_path
+    case: Case, mode, make_parser, monkeypatch, downloader, tmp_path
 ):
     parser = make_parser(
         BilibiliParser, video_quality="_720P", video_codec_list=["AVC"]
@@ -137,9 +138,18 @@ async def test_bv_url_selects_requested_part(
     backup_url = "https://backup.example/part-two.mp4"
     audio_url = "https://cdn.example/part-two.m4a"
     audio_backup = "https://backup.example/part-two.m4a"
-    audio_urls = (audio_url, audio_backup) if with_audio else ()
+    audio_urls = (audio_url, audio_backup) if mode != "mp4" else ()
     extract = AsyncMock(return_value=((video_url, backup_url), audio_urls))
     monkeypatch.setattr(parser, "extract_download_urls", extract)
+    mobile_url = "https://mobile.example/part-two.mp4"
+    mobile_backup = "https://mobile-mirror.example/part-two.mp4"
+    get_download_url = AsyncMock(
+        return_value={
+            "format": "mp4720",
+            "durl": [{"url": mobile_url, "backup_url": [mobile_backup]}],
+        }
+    )
+    monkeypatch.setattr(Video, "get_download_url", get_download_url)
     destination = tmp_path / "part-two.mp4"
     destination.write_bytes(b"video")
     cover_path = tmp_path / "part-two.jpg"
@@ -152,7 +162,9 @@ async def test_bv_url_selects_requested_part(
         return destination
 
     downloader.streamd = AsyncMock(side_effect=download)
-    downloader.download_av_and_merge = AsyncMock(side_effect=download)
+    downloader.download_av_and_merge = AsyncMock(
+        side_effect=DownloadException() if mode == "html5-fallback" else download
+    )
     service = ParserService(parser.cfg)
     monkeypatch.setitem(service._parsers, parser.platform.name, parser)
     result = await service.parse_url(case.url, platform_name=parser.platform.name)
@@ -178,8 +190,7 @@ async def test_bv_url_selects_requested_part(
 
     assert await video.source.get_path() == destination
     assert extract.call_args.kwargs["page_index"] == 1
-    if with_audio:
-        assert video.url == ""
+    if audio_urls:
         downloader.download_av_and_merge.assert_awaited_once_with(
             video_url,
             audio_url,
@@ -187,13 +198,26 @@ async def test_bv_url_selects_requested_part(
             video_backups=(backup_url,),
             audio_backups=(audio_backup,),
         )
-    else:
+    if mode == "html5-fallback":
+        get_download_url.assert_awaited_once_with(page_index=1, html5=True)
+        downloader.streamd.assert_awaited_once_with(
+            mobile_url,
+            file_name=f"{bvid}-2.mp4",
+            backup_urls=(mobile_backup,),
+        )
+        assert video.url == mobile_url
+    elif mode == "mp4":
+        get_download_url.assert_not_awaited()
         assert video.url == video_url
         downloader.streamd.assert_awaited_once_with(
             video_url,
             file_name=f"{bvid}-2.mp4",
             backup_urls=(backup_url,),
         )
+    else:
+        get_download_url.assert_not_awaited()
+        downloader.streamd.assert_not_awaited()
+        assert video.url == ""
     assert downloader.download_img.call_args.args == (cover,)
 
 

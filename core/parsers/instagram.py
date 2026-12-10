@@ -63,8 +63,8 @@ class InstagramParser(BaseParser):
         cmd = [sys.executable, "-m", "gallery_dl", "-j"]
         if self.proxy:
             cmd += ["--proxy", self.proxy]
-        if self.cookiejar.cookie_file.exists():
-            cmd += ["--cookies", str(self.cookiejar.cookie_file)]
+        if cookie_file := self.cookiejar.cookie_file:
+            cmd += ["--cookies", str(cookie_file)]
         cmd.append(url)
 
         process = await asyncio.create_subprocess_exec(
