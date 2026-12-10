@@ -424,16 +424,13 @@ class ParserPlugin(Star):
             if isinstance(event, AiocqhttpMessageEvent) and not event.is_private_chat()
             else None
         )
-        if channel_card:
-            result = await self.service.parse_message(
-                text, session_id, before_parse=before_parse, channel_card=channel_card
-            )
-        else:
-            result = await self.service.parse_message(
-                text, session_id, before_parse=before_parse
-            )
-        if result is not None:
-            await self.sender.send_parse_result(event, result)
+        await self.service.parse_message(
+            text,
+            session_id,
+            before_parse=before_parse,
+            channel_card=channel_card,
+            send_result=partial(self.sender.send_parse_result, event),
+        )
 
     @filter.llm_tool(name="search_media")
     async def llm_search_media(

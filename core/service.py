@@ -281,17 +281,20 @@ class ParserService:
         *,
         before_parse: Callable[[], Awaitable[bool]] | None = None,
         channel_card: QQChannelCard | None = None,
+        send_result: Callable[[ParseResult], Awaitable[bool]] | None = None,
     ) -> ParseResult | None:
-        """Parse the first supported link in a message, skipping duplicates.
+        """Parse the first supported link and optionally deliver the result.
 
         Args:
             text: Text extracted from the message.
             session_id: Unified message origin used for deduplication.
             before_parse: Optional arbitration callback run after a link matches.
             channel_card: Public QQ Channel fields associated with the selected message.
+            send_result: Delivery callback. When supplied, deduplication is recorded
+                only if the callback confirms delivery. Otherwise, parsing is sufficient.
 
         Returns:
-            The parsed media and metadata, or None if parsing or sending is skipped.
+            The parsed result on success, or None when skipped or delivery failed.
         """
         channel = self._parsers.get("qqchannel") if channel_card else None
         if channel_card and isinstance(channel, QQChannelParser):
@@ -306,15 +309,23 @@ class ParserService:
         if before_parse is not None and not await before_parse():
             return None
 
-        with self._debouncer.claim_link(session_id, link) as claimed:
-            if not claimed:
+        link_key = f"link:{link}"
+        with self._debouncer.claim(session_id, link_key) as link_claimed:
+            if not link_claimed:
                 logger.warning(f"[parser] Skipping duplicate link: {link}")
                 return None
             result = await parse()
             resource_id = self._get_resource_id(result)
-            if self._debouncer.hit_resource(session_id, resource_id):
-                logger.warning(f"[parser] Skipping duplicate resource: {resource_id}")
-                return None
+            resource_key = f"res:{resource_id}"
+            with self._debouncer.claim(session_id, resource_key) as resource_claimed:
+                if not resource_claimed:
+                    logger.warning(
+                        f"[parser] Skipping duplicate resource: {resource_id}"
+                    )
+                    return None
+                if send_result is not None and not await send_result(result):
+                    return None
+                self._debouncer.record(session_id, link_key, resource_key)
         return result
 
     def enabled_platforms(self) -> list[Platform]:
