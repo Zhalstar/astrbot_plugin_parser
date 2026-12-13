@@ -19,7 +19,12 @@ def test_balanced_pages(height):
     heights = [b - a for a, b in zip([0, *ends], ends)]
     assert max(heights) <= PAGE_HEIGHT and max(heights) - min(heights) <= 1
     assert sum(heights) == height
-    assert _card_ends(height, {y: 2 for y in range(0, height, 40)})[-1] == height
+    card_ends = _card_ends(height, {y: 2 for y in range(0, height, 40)})
+    card_heights = [b - a for a, b in zip([0, *card_ends], card_ends)]
+    assert len(card_heights) == len(heights)
+    assert max(card_heights) <= PAGE_HEIGHT
+    assert max(card_heights) - min(card_heights) <= 80
+    assert sum(card_heights) == height
 
 
 def test_card_prefers_gutters_and_respects_illustrations():

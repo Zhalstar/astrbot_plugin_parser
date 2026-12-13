@@ -25,6 +25,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
 )
 from data.plugins.astrbot_plugin_parser.core.renderer.card_renderer import RenderedCard
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
+from data.plugins.astrbot_plugin_parser.core.utils.chat_image import PAGE_HEIGHT
 
 
 @pytest.mark.asyncio
@@ -713,6 +714,17 @@ async def test_image_segments_respect_split_long_images_config(
         image.save(path)
     segments = await sender._image_segments(path)
     if split:
-        assert len(segments) == 2
+        files = [seg.file for seg in segments]
+        assert len(files) == 2 and len(set(files)) == 2
+        assert path.as_uri() not in files
+        pages = [page for page in tmp_path.iterdir() if page != path]
+        assert set(files) == {page.as_uri() for page in pages}
+        heights = []
+        for page in pages:
+            with PILImage.open(page) as encoded:
+                assert encoded.format == "WEBP"
+                assert 0 < encoded.height <= PAGE_HEIGHT
+                heights.append(encoded.height)
+        assert sum(heights) == 16_700
     else:
         assert [seg.file for seg in segments] == [path.as_uri()]
