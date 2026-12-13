@@ -19,6 +19,49 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     VideoContent,
 )
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
+from data.plugins.astrbot_plugin_parser.core.utils.chat_image import PAGE_HEIGHT
+
+
+@pytest.mark.asyncio
+async def test_card_pages_preserve_lines_and_solid_photo(
+    make_parser_config, plugin_dir, tmp_path, monkeypatch
+):
+    config = make_parser_config("bilibili")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.video_button_path = plugin_dir / "resources" / "media_button.png"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = ParserService(config).renderer
+    renderer.load_resources()
+    photo = tmp_path / "solid.png"
+    with Image.new("RGB", (64, 12000), "red") as image:
+        image.save(photo)
+    result = ParseResult(
+        Platform("bilibili", "Bilibili"),
+        contents=[GraphicsContent(MediaSource.from_path(photo), text="Before\n" * 90)],
+        text="After\n" * 90,
+    )
+    breaks = {}
+    with await renderer._create_card_image(result, breaks=breaks) as full:
+        expected = full.tobytes()
+        width = full.width
+        height = full.height
+    pages = []
+
+    def capture(image, path, **options):
+        assert options["format"] == "WEBP" and options["quality"] == 85
+        assert image.width == width and 0 < image.height <= PAGE_HEIGHT
+        pages.append((image.height, image.tobytes()))
+
+    monkeypatch.setattr(Image.Image, "save", capture)
+    assert await renderer.render_card(result)
+    assert len(pages) > 1 and sum(h for h, _ in pages) == height
+    assert b"".join(data for _, data in pages) == expected
+    start, end = sorted(y for y, rank in breaks.items() if rank == 3)
+    assert end - start == 12000
+    offset = 0
+    for h, _ in pages[:-1]:
+        offset += h
+        assert offset in breaks and not start < offset < end
 
 
 @pytest.mark.asyncio
@@ -79,9 +122,8 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
         " after",
     ]
 
-    path = await renderer.render_card(result)
-    assert path is not None
-    with Image.open(path) as image:
+    # Check exact colors before lossy encoding.
+    with await renderer._create_card_image(result) as image:
         pixels = image.tobytes()
         assert (
             0 <= pixels.find(bytes(sticker_color)) < pixels.find(bytes(picture_color))
@@ -150,11 +192,21 @@ async def test_render_card_draws_local_media_and_nested_repost(
     else:
         result.contents.append(GraphicsContent(source, text="Caption", alt="Photo"))
 
-    path = await renderer.render_card(result)
-
-    assert path is not None and path.parent == tmp_path
-    with Image.open(path) as image:
-        assert image.format == "PNG"
+    card = await renderer.render_card(result)
+    assert card is not None and len(card.pages) == 1
+    assert card.pages[0].parent == tmp_path
+    if layout in {"cover", "grid"}:
+        assert card.covered == []
+    elif layout == "live-photo":
+        assert card.covered == [result.contents[0].preview]
+    elif layout == "graphics":
+        assert card.covered == result.graphics_contents
+    else:
+        assert result.contents[0] in card.covered
+        assert result.graphics_contents[0] in card.covered
+    with Image.open(card.pages[0]) as encoded:
+        assert encoded.format == "WEBP"
+    with await renderer._create_card_image(result) as image:
         assert image.width == renderer.DEFAULT_CARD_WIDTH
         assert image.height > 200
         colors = image.getcolors(maxcolors=image.width * image.height)

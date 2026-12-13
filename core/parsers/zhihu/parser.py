@@ -458,10 +458,13 @@ class ZhihuParser(BaseParser):
         flush_text()
 
         groups = []
-        if text_in_card:
-            if primary:
-                groups.append(SendGroup(contents=primary, render_card=True))
-        elif primary:
-            groups.append(SendGroup(contents=primary, render_card=True))
+        if primary:
+            groups.append(
+                SendGroup(
+                    contents=primary,
+                    render_card=True,
+                    card_photos=text_in_card and not forward_full_text,
+                )
+            )
         groups.extend(SendGroup(contents=[video]) for video in videos)
         return contents, groups

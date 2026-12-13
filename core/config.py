@@ -110,6 +110,7 @@ class ParserItem(ConfigNode):
     enable: bool
     use_proxy: bool
     cookies: str | None
+    send_after_card: bool | None
     show_body_text: bool | None
     show_cover: bool | None
     use_original_image: bool | None
@@ -214,6 +215,7 @@ class SendConfig(ConfigNode):
     """Configure how parsed media is sent to chat."""
 
     render_card: bool
+    split_long_images: bool
     forward_threshold: int
     audio_to_file: bool
     show_download_fail_tip: bool

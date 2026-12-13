@@ -102,6 +102,7 @@ async def test_article_truncates_card_and_forwards_full_body_in_order(
     assert ytdlp_downloader.download_video_relaxed.call_args.args == (attachment_url,)
 
     forwarded, embedded_group, attachment_group = result.send_groups
+    assert forwarded.card_photos is False
     before, image, after = forwarded.contents
     assert isinstance(before, TextContent) and first in before.text
     assert isinstance(image, ImageContent)
@@ -151,6 +152,7 @@ async def test_article_loads_images_independently_of_body_and_image_order(
     result = await service.parse_url(ARTICLE.url, platform_name=parser.platform.name)
 
     assert result.text == "Body"
+    assert result.send_groups[0].card_photos is True
     first, second = result.img_contents
     get.assert_not_awaited()
     async with asyncio.timeout(3), aclosing(service.load_media(result)) as updates:
@@ -259,6 +261,7 @@ async def test_question_refetches_first_ranked_answer_when_truncated(
     assert result.text == "Question details"
     assert result.author and result.author.name == "Bob"
     assert any("Complete answer" in item.text for item in result.text_contents)
+    assert result.send_groups[0].card_photos is False
     assert [call.args[0] for call in zhihu_get.await_args_list] == [
         QUESTION.url,
         answer_url,
@@ -289,5 +292,6 @@ async def test_pin_uses_json_endpoint_and_extracts_image(
     assert result.author and result.author.name == "Alice"
     assert result.timestamp == TIMESTAMP
     assert len(result.img_contents) == 1
+    assert result.send_groups[0].card_photos is False
     assert download_calls(downloader, ".jpg")[-1].args == (PHOTO_URL,)
     assert zhihu_get.await_args.args[0].split("?")[0] == endpoint

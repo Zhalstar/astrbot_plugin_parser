@@ -1,6 +1,7 @@
 [
   {
     "__template_key": "bilibili",
+    "send_after_card": true,
     "enable": true,
     "use_proxy": false,
     "cookies": "",
@@ -46,12 +47,14 @@
   },
   {
     "__template_key": "weibo",
+    "send_after_card": true,
     "enable": true,
     "use_proxy": false,
     "cookies": ""
   },
   {
     "__template_key": "zhihu",
+    "send_after_card": true,
     "enable": true,
     "use_proxy": false,
     "cookies": "",

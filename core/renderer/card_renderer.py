@@ -2,9 +2,8 @@
 
 import asyncio
 import re
-import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache, wraps
 from io import BytesIO
 from itertools import chain, groupby
@@ -13,7 +12,6 @@ from pathlib import Path
 from time import time
 from typing import ClassVar, ParamSpec, TypeVar
 
-import aiofiles
 from apilmoji import Apilmoji, EmojiCDNSource
 from apilmoji.core import get_font_height
 from apilmoji.helper import NodeType, parse_lines
@@ -35,6 +33,7 @@ from ..models import (
     TextContent,
     VideoContent,
 )
+from ..utils.chat_image import save_pages
 from ..utils.time import format_friendly_time
 
 P = ParamSpec("P")
@@ -195,6 +194,7 @@ class CommentsSectionData(SectionData):
 @dataclass(eq=False, frozen=True, slots=True)
 class RepostSectionData(SectionData):
     scaled_image: PILImage
+    breaks: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(eq=False, frozen=True, slots=True)
@@ -222,10 +222,18 @@ class RenderContext:
     draw: ImageDraw.ImageDraw
     not_repost: bool = True
     y_pos: int = 0
+    breaks: dict[int, int] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class RenderedCard:
+    pages: list[Path]
+    # Track only items successfully drawn, never a skipped or missing attachment.
+    covered: list[GraphicsContent | ImageContent]
 
 
 class Renderer:
-    """Render parsed results as PNG cards.
+    """Render parsed results as chat cards.
 
     Args:
         config: Plugin configuration for temporary files and emoji assets.
@@ -335,6 +343,9 @@ class Renderer:
         font: FontInfo,
         fill: Color,
     ) -> int:
+        for i in range(1, len(lines)):
+            y = xy[1] + i * font.line_height
+            ctx.breaks[y] = 1 if not lines[i - 1].strip() else 2
         await Apilmoji.text(
             ctx.image,
             xy,
@@ -350,10 +361,12 @@ class Renderer:
         self,
         result: ParseResult,
         not_repost: bool = True,
+        covered: list[GraphicsContent | ImageContent] | None = None,
+        breaks: dict[int, int] | None = None,
     ) -> PILImage:
         card_width = self.DEFAULT_CARD_WIDTH
         content_width = card_width - 2 * self.PADDING
-        sections = await self._calculate_sections(result, content_width)
+        sections = await self._calculate_sections(result, content_width, covered)
         card_height = sum(section.height for section in sections)
         card_height += self.PADDING * 2 + self.SECTION_SPACING * (len(sections) - 1)
         bg_color = self.BG_COLOR if not_repost else self.REPOST_BG_COLOR
@@ -370,32 +383,26 @@ class Renderer:
             draw=ImageDraw.Draw(image),
             not_repost=not_repost,
             y_pos=self.PADDING,
+            breaks=breaks if breaks is not None else {},
         )
         await self._draw_sections(ctx, sections)
         return image
 
-    async def render_card(self, result: ParseResult) -> Path | None:
-        """Render a parsed result as a PNG card in the temporary directory.
-
-        Args:
-            result: Parsed content to render.
-
-        Returns:
-            The path to the PNG card, or None if rendering fails.
-        """
-        cache = self.cfg.temp_dir / f"card_{uuid.uuid4().hex}.png"
+    async def render_card(self, result: ParseResult) -> RenderedCard | None:
+        """Render a card and encode its pages off the event loop."""
         try:
-            img = await self._create_card_image(result)
-            buf = BytesIO()
-            await asyncio.to_thread(img.save, buf, format="PNG")
-
-            async with aiofiles.open(cache, "wb") as fp:
-                await fp.write(buf.getvalue())
-            return cache
+            covered: list[GraphicsContent | ImageContent] = []
+            split = getattr(self.cfg.send, "split_long_images", None) is not False
+            breaks: dict[int, int] = {}
+            with await self._create_card_image(
+                result, covered=covered, breaks=breaks
+            ) as image:
+                pages = await asyncio.to_thread(
+                    save_pages, image, self.cfg.temp_dir, split, breaks=breaks
+                )
+            return RenderedCard(pages, covered)
         except Exception:
-            logger.error(
-                f"Failed to render card for result={result}",
-            )
+            logger.exception(f"Failed to render card for result={result}")
             return None
 
     @suppress_exception
@@ -467,7 +474,10 @@ class Renderer:
             return output_avatar
 
     async def _calculate_sections(
-        self, result: ParseResult, content_width: int
+        self,
+        result: ParseResult,
+        content_width: int,
+        covered: list[GraphicsContent | ImageContent] | None = None,
     ) -> list[SectionData]:
         sections: list[SectionData] = []
 
@@ -504,6 +514,8 @@ class Renderer:
             )
             if img_grid_section:
                 sections.append(img_grid_section)
+                if covered is not None and len(img_grid_section.images) == len(photos):
+                    covered.extend(photos)
         elif photos and (
             cover_img := self._load_and_resize_cover(
                 await self._load_media(result, photos[0]),
@@ -519,6 +531,8 @@ class Renderer:
             )
             if graphics_section:
                 sections.append(graphics_section)
+                if covered is not None:
+                    covered.append(graphics_content)
 
         if result.text:
             body = [(False, result.text)]
@@ -954,7 +968,8 @@ class Renderer:
         )
 
     async def _calculate_repost_section(self, repost: ParseResult) -> RepostSectionData:
-        repost_image = await self._create_card_image(repost, False)
+        breaks: dict[int, int] = {}
+        repost_image = await self._create_card_image(repost, False, breaks=breaks)
         scaled_width = int(repost_image.width * self.REPOST_SCALE)
         scaled_height = int(repost_image.height * self.REPOST_SCALE)
         repost_image_scaled = repost_image.resize(
@@ -965,6 +980,10 @@ class Renderer:
         return RepostSectionData(
             height=scaled_height + self.REPOST_PADDING * 2,
             scaled_image=repost_image_scaled,
+            breaks={
+                round(y * scaled_height / repost_image.height): rank
+                for y, rank in breaks.items()
+            },
         )
 
     async def _calculate_image_grid_section(
@@ -1080,7 +1099,9 @@ class Renderer:
     async def _draw_sections(
         self, ctx: RenderContext, sections: list[SectionData]
     ) -> None:
-        for section in sections:
+        for index, section in enumerate(sections):
+            if index:
+                ctx.breaks[ctx.y_pos - self.SECTION_SPACING // 2] = 0
             match section:
                 case HeaderSectionData() as header:
                     await self._draw_header(ctx, header)
@@ -1267,10 +1288,15 @@ class Renderer:
             ctx.y_pos += self.SECTION_SPACING
 
         x_pos = self.PADDING + (ctx.content_width - section.image.width) // 2
+        if section.text_lines:
+            ctx.breaks[ctx.y_pos - self.SECTION_SPACING // 2] = 0
+        ctx.breaks[ctx.y_pos] = 3
         ctx.image.paste(section.image, (x_pos, ctx.y_pos))
         ctx.y_pos += section.image.height
+        ctx.breaks[ctx.y_pos] = 3
 
         if section.alt_text:
+            ctx.breaks[ctx.y_pos + self.SECTION_SPACING // 2] = 0
             ctx.y_pos += self.SECTION_SPACING
             extra_font_info = self.fontset.extra_font
             text_width = extra_font_info.get_text_width(section.alt_text)
@@ -1380,6 +1406,7 @@ class Renderer:
                 )
                 y += self.COMMENTS_ROW_PADDING
             row_top = y
+            ctx.breaks[y] = 1
             avatar = row.avatar or (reply_placeholder if row.is_reply else placeholder)
             ctx.image.paste(avatar, (avatar_x, row_top), avatar)
             await self.text(
@@ -1393,6 +1420,8 @@ class Renderer:
             if row.body_lines:
                 body_y += self.COMMENTS_LINE_GAP
                 for line in row.body_lines:
+                    if body_y >= row_top + avatar.height:
+                        ctx.breaks[body_y] = 2
                     for offset, content in line:
                         if isinstance(content, str):
                             await self.text(
@@ -1468,6 +1497,8 @@ class Renderer:
 
         repost_x = self.PADDING
         repost_y = ctx.y_pos
+        for offset, rank in section.breaks.items():
+            ctx.breaks[repost_y + self.REPOST_PADDING + offset] = rank
         repost_width = ctx.content_width
         repost_height = section.height
 

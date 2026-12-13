@@ -1,5 +1,6 @@
 """Deliver parsed results to chat."""
 
+import asyncio
 import base64
 from contextlib import aclosing
 from pathlib import Path
@@ -50,6 +51,7 @@ from .models import (
     VideoContent,
 )
 from .service import ParserService
+from .utils.chat_image import prepare_image
 from .utils.selection import SearchSelectionManager
 from .utils.transcode import transcode_video_audio_to_lc
 
@@ -180,6 +182,17 @@ class MessageSender:
         if result.repost and not result.send_groups:
             yield from MessageSender._iter_contents(result.repost)
 
+    async def _image_segments(self, path: Path) -> list[Image]:
+        split = getattr(self.cfg.send, "split_long_images", None) is not False
+        try:
+            pages = await asyncio.to_thread(
+                prepare_image, path, self.cfg.temp_dir, split
+            )
+        except Exception:
+            logger.warning("Could not compress %s; sending the original", path)
+            pages = [path]
+        return [self._image_from_path(page) for page in pages]
+
     async def _build_segments(
         self,
         result: ParseResult,
@@ -244,7 +257,7 @@ class MessageSender:
                         fallback = (await anext(updates)).path
                 if fallback is not None and fallback.is_file():
                     try:
-                        segs.append(self._image_from_path(fallback))
+                        segs.extend(await self._image_segments(fallback))
                         sent_images.add(preview)
                         continue
                     except Exception:
@@ -274,10 +287,10 @@ class MessageSender:
                     raise FileNotFoundError(path)
                 match cont:
                     case ImageContent():
-                        segs.append(self._image_from_path(path))
+                        segs.extend(await self._image_segments(path))
                         sent_images.add(cont.origin)
                     case GraphicsContent():
-                        segs.append(self._image_from_path(path))
+                        segs.extend(await self._image_segments(path))
                         if cont.text:
                             segs.append(Plain(cont.text))
                         if cont.alt:
@@ -395,9 +408,20 @@ class MessageSender:
             segs: list[BaseMessageComponent] = []
             if render_card:
                 try:
-                    if image_path := await self.renderer.render_card(result):
-                        segs.append(self._image_from_path(image_path))
+                    if card := await self.renderer.render_card(result):
+                        segs = [self._image_from_path(page) for page in card.pages]
                         card_rendered = True
+                        parser = getattr(self.cfg.parser, result.platform.name, None)
+                        if getattr(parser, "send_after_card", None) is False:
+                            covered = {
+                                id(item)
+                                for item in card.covered
+                                if group.card_photos
+                                or isinstance(item, GraphicsContent)
+                            }
+                            contents = [
+                                item for item in contents if id(item) not in covered
+                            ]
                 except Exception:
                     logger.exception("Failed to prepare parser preview card")
             segs.extend(await self._build_segments(result, contents))

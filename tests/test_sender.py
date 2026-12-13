@@ -13,6 +13,7 @@ from data.plugins.astrbot_plugin_parser.core import sender as sender_module
 from data.plugins.astrbot_plugin_parser.core.exception import ParseException
 from data.plugins.astrbot_plugin_parser.core.models import (
     Comment,
+    GraphicsContent,
     ImageContent,
     LivePhotoContent,
     MediaSource,
@@ -22,6 +23,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     TextContent,
     VideoContent,
 )
+from data.plugins.astrbot_plugin_parser.core.renderer.card_renderer import RenderedCard
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
 
 
@@ -85,7 +87,10 @@ async def test_comments_appear_once_in_chat_delivery(
         [card_path] = card_paths
         assert baseline is not None
         assert card_path is not None
-        with PILImage.open(baseline) as before, PILImage.open(card_path) as after:
+        with (
+            PILImage.open(baseline.pages[0]) as before,
+            PILImage.open(card_path.pages[0]) as after,
+        ):
             assert after.height > before.height
             x = sender.renderer.PADDING + sender.renderer.COMMENTS_PADDING
             avatar_strip = after.crop(
@@ -96,7 +101,11 @@ async def test_comments_appear_once_in_chat_delivery(
             )
             assert colors is not None
             palette = {color for _, color in colors}
-            assert {avatar_color, (200, 200, 200)} <= palette
+            for expected in (avatar_color, (200, 200, 200)):
+                assert any(
+                    max(abs(a - b) for a, b in zip(color, expected)) <= 6
+                    for color in palette
+                )
         load_avatar.assert_awaited_once()
         unavailable_avatar.assert_awaited_once()
     elif delivery == "media":
@@ -258,7 +267,9 @@ async def test_send_prepends_configured_card(make_parser_config, monkeypatch, tm
     card_path = tmp_path / "card.png"
     card_path.write_bytes(b"card")
     monkeypatch.setattr(
-        sender.renderer, "render_card", AsyncMock(return_value=card_path)
+        sender.renderer,
+        "render_card",
+        AsyncMock(return_value=RenderedCard([card_path], [])),
     )
     event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
     video_path = tmp_path / "video.mp4"
@@ -303,7 +314,7 @@ async def test_group_render_override_controls_result_card(
     sender = sender_module.MessageSender(config, ParserService(config))
     card_path = tmp_path / "card.png"
     card_path.write_bytes(b"card")
-    render = AsyncMock(return_value=card_path)
+    render = AsyncMock(return_value=RenderedCard([card_path], []))
     monkeypatch.setattr(sender.renderer, "render_card", render)
     result = ParseResult(
         Platform("test", "Test"),
@@ -489,7 +500,7 @@ async def test_card_and_video_at_forward_threshold_use_nodes(
     monkeypatch.setattr(
         sender.renderer,
         "render_card",
-        AsyncMock(return_value=card_path),
+        AsyncMock(return_value=RenderedCard([card_path], [])),
     )
     monkeypatch.setattr(
         sender_module,
@@ -646,3 +657,62 @@ async def test_search_candidate_send_and_recall_support_qq_official_group(
         "group_openid": "group-openid",
         "message_id": "sent-message-id",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode", ["default", "disabled", "failed", "missing", "album", "zhihu"]
+)
+async def test_article_followup_only_skips_rendered_items(
+    make_parser_config, tmp_path, monkeypatch, mode
+):
+    name = "zhihu" if mode == "zhihu" else "bilibili"
+    config = make_parser_config(name)
+    config.send.render_card = True
+    if mode != "default":
+        setattr(getattr(config.parser, name), "send_after_card", False)
+    sender = sender_module.MessageSender(config, ParserService(config))
+    path = tmp_path / "photo.png"
+    PILImage.new("RGB", (30, 20), "red").save(path)
+    source = MediaSource.from_path(path)
+    item = (
+        ImageContent(source)
+        if mode in {"album", "zhihu"}
+        else GraphicsContent(source, text="caption")
+    )
+    result = ParseResult(
+        Platform(name, name),
+        contents=[item],
+        send_groups=[SendGroup(contents=[item], card_photos=mode == "zhihu")],
+    )
+    card = RenderedCard([path, path], [] if mode == "missing" else [item])
+    monkeypatch.setattr(
+        sender.renderer,
+        "render_card",
+        AsyncMock(return_value=None if mode == "failed" else card),
+    )
+    event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
+    assert await sender.send_parse_result(event, result)
+    chains = [call.args[0] for call in event.send.await_args_list]
+    assert len(chains) == {"failed": 1, "disabled": 2, "zhihu": 2}.get(mode, 3)
+    if mode in {"default", "failed", "missing"}:
+        assert chains[-1][-1].text == "caption"
+    assert result.send_groups[0].contents == [item]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split", [True, False])
+async def test_image_segments_respect_split_long_images_config(
+    make_parser_config, tmp_path, split
+):
+    config = make_parser_config("bilibili")
+    config.send.split_long_images = split
+    sender = sender_module.MessageSender(config, ParserService(config))
+    path = tmp_path / "long.png"
+    with PILImage.new("RGB", (32, 16_700), "red") as image:
+        image.save(path)
+    segments = await sender._image_segments(path)
+    if split:
+        assert len(segments) == 2
+    else:
+        assert [seg.file for seg in segments] == [path.as_uri()]

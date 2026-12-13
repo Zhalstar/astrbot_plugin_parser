@@ -292,8 +292,8 @@ async def test_video_packages_transport_stream_as_mp4(
     app.router.add_get("/segment{index}.ts", segment)
     runner = web.AppRunner(app)
     await runner.setup()
-    try:
-        with socket.socket() as listener:
+    with socket.socket() as listener:
+        try:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
             await web.SockSite(runner, listener).start()
@@ -309,8 +309,8 @@ async def test_video_packages_transport_stream_as_mp4(
                 assert list(tmp_path.iterdir()) == [transport_stream]
                 return
             result = await source.get_path()
-    finally:
-        await runner.cleanup()
+        finally:
+            await runner.cleanup()
 
     probe = await asyncio.to_thread(
         subprocess.run,

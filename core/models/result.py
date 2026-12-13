@@ -70,6 +70,8 @@ class SendGroup:
     """Include or skip the preview card, or use the sender default when None."""
     combined_video: VideoContent | None = None
     """Optional video to use in place of this group's live photo clips."""
+    card_photos: bool = False
+    """This group repeats photos from an untruncated article card."""
 
 
 @dataclass(frozen=True, slots=True)

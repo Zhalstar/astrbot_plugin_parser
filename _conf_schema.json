@@ -145,6 +145,12 @@
                 "type": "bool",
                 "default": true
             },
+            "split_long_images": {
+                "description": "分割长图",
+                "hint": "自动将超过 16000 像素高的信息卡和静态配图按顺序分为多张。关闭后超出 WebP 尺寸限制的卡片使用 PNG，配图保留原文件。",
+                "type": "bool",
+                "default": true
+            },
             "forward_threshold": {
                 "description": "转发阈值",
                 "hint": "在 aiocqhttp 平台上，连续使用默认转发策略的发送组达到此消息数时合并转发",
@@ -226,6 +232,12 @@
                 "items": {
                     "enable": {
                         "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "send_after_card": {
+                        "description": "长图后追加图片和文字",
+                        "hint": "开启后，在图文长卡片后再发送配图及配文。关闭不影响普通相册、视频或未生成卡片时的发送。",
                         "type": "bool",
                         "default": true
                     },
@@ -429,6 +441,12 @@
                         "type": "bool",
                         "default": true
                     },
+                    "send_after_card": {
+                        "description": "长图后追加图片和文字",
+                        "hint": "开启后，在图文长卡片后再发送配图及配文。关闭不影响普通相册、视频或未生成卡片时的发送。",
+                        "type": "bool",
+                        "default": true
+                    },
                     "use_proxy": {
                         "description": "使用代理",
                         "type": "bool",
@@ -447,6 +465,12 @@
                 "items": {
                     "enable": {
                         "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "send_after_card": {
+                        "description": "长图后追加图片和文字",
+                        "hint": "仅适用于专栏和回答。卡片截断正文或未展示全部配图时仍发送完整内容。",
                         "type": "bool",
                         "default": true
                     },
