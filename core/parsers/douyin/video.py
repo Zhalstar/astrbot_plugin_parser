@@ -139,6 +139,11 @@ class Video(Struct):
     duration: int = 0
     bit_rate: list[BitRate] | None = None
 
+    @property
+    def duration_seconds(self) -> float:
+        """Return Douyin's millisecond duration in seconds."""
+        return max(0, self.duration) / 1000
+
 
 class Image(Struct):
     video: Video | None = None

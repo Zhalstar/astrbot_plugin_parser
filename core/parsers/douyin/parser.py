@@ -602,7 +602,7 @@ class DouyinParser(BaseParser):
             )
             if cover_url
             else None,
-            duration=metadata.duration if metadata else 0,
+            duration=metadata.duration_seconds if metadata else 0,
         )
 
     @staticmethod
@@ -1012,14 +1012,13 @@ class DouyinParser(BaseParser):
                     alt=image.alt or "",
                 )
             if image.video and (urls := image.clip_urls):
-                duration_ms = max(0, image.video.duration)
                 clip = live_photo(
                     self.downloader,
                     urls[0],
                     preview,
                     headers=headers,
                     backup_urls=urls[1:],
-                    duration=duration_ms / 1000,
+                    duration=image.video.duration_seconds,
                 )
                 items.append(clip)
             elif preview is not None:

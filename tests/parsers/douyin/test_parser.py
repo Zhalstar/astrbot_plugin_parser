@@ -562,7 +562,7 @@ async def test_video_uses_probe_result_or_play_address(
         "video": {
             "play_addr": {"url_list": [play_address]},
             "cover": {"url_list": [cover]},
-            "duration": 12,
+            "duration": 12000,
         },
     }
     state = {
