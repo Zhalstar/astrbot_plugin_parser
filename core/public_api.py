@@ -354,6 +354,7 @@ def serialize_post(
             "like_count": comment.like_count,
             "location": comment.location,
             "author_liked": comment.author_liked,
+            "author_replied": comment.author_replied,
             "device": comment.device,
         }
 

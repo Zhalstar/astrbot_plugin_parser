@@ -851,6 +851,7 @@ class WebController:
                 "reply_name": comment.reply_name,
                 "pinned": comment.pinned,
                 "author_liked": comment.author_liked,
+                "author_replied": comment.author_replied,
             }
 
         return [

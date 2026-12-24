@@ -658,6 +658,7 @@ class PostCardRenderer:
                     comment.device.strip(),
                     "置顶" if comment.pinned else "",
                     "作者赞过" if comment.author_liked else "",
+                    "作者回复过" if comment.author_replied else "",
                     f"{comment.reply_count}条回复" if comment.reply_count else "",
                 ),
             )

@@ -115,6 +115,7 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
         },
         "ctime": 1700000001,
         "like": 20,
+        "up_action": {"reply": False},
     }
     fetch = AsyncMock(
         return_value={
@@ -181,6 +182,7 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
                 reply_count=5,
                 pinned=True,
                 author_liked=True,
+                author_replied=True,
             ),
             Comment(
                 "Bob",

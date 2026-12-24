@@ -397,6 +397,7 @@ function renderComment(comment, replies = [], parent = null) {
   const device = comment.device?.trim();
   if (device) details.append(makeElement("span", "", device));
   if (comment.author_liked) details.append(makeElement("span", "", t("commentAuthorLiked")));
+  if (comment.author_replied) details.append(makeElement("span", "", t("commentAuthorReplied")));
   if (comment.reply_count > 0) {
     const label = t(comment.reply_count === 1 ? "commentOneReply" : "commentReplies");
     details.append(makeElement("span", "", label.replace("{count}", comment.reply_count.toLocaleString(locale))));

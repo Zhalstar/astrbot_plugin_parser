@@ -115,6 +115,7 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
                 location="IP属地：四川",
                 device="OnePlus PLU110",
                 author_liked=True,
+                author_replied=True,
             )
         ],
     )
@@ -159,7 +160,7 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
     positions = [markup.index(part) for part in ordered]
     assert positions == sorted(positions)
     assert "1234 条评论" not in markup
-    assert "四川 OnePlus PLU110 作者赞过 2345条回复" in markup
+    assert "四川 OnePlus PLU110 作者赞过 作者回复过 2345条回复" in markup
     assert '<span class="heart">♡</span>3456' in markup
     assert '<span class="heart">♡</span>0' in markup
     assert "Before " in markup and " after" in markup

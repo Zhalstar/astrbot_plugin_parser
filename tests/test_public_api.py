@@ -254,6 +254,7 @@ async def test_parse_exposes_comment_media_replies_and_gallery_soundtrack(
                 ),
                 pinned=True,
                 like_count=2,
+                author_replied=True,
             )
         ],
         comment_count=12,
@@ -295,6 +296,7 @@ async def test_parse_exposes_comment_media_replies_and_gallery_soundtrack(
         True,
         2,
     )
+    assert comment["author_replied"] is True
     assert comment["contents"][0]["text"] == "A comment"
     assert comment["contents"][1]["text"] == "[wave]"
     assert (reply["author"], reply["reply_name"]) == ("Author", "Reader")

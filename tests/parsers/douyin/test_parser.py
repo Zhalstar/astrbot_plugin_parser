@@ -207,6 +207,88 @@ async def test_douyin_comment_page_uses_native_cursor_and_reports_empty_end(
 
 
 @pytest.mark.asyncio
+async def test_comment_page_keeps_author_labels_and_embedded_replies(
+    make_parser, http, body_response
+):
+    parser = make_parser(DouyinParser)
+    parser.cfg.collection.fetch_comment_replies = False
+    http.request.side_effect = None
+    http.request.return_value = body_response(
+        json.dumps(
+            {
+                "comments": [
+                    {
+                        "cid": "10",
+                        "text": "Label without a reply preview",
+                        "user": {"nickname": "Reader"},
+                        "is_author_digged": True,
+                        "label_list": [{"type": 21, "text": "作者回复过"}],
+                        "reply_comment": None,
+                        "reply_comment_total": 8,
+                    },
+                    {
+                        "cid": "20",
+                        "text": "Preview without a reply label",
+                        "user": {"nickname": "Reader"},
+                        "label_list": None,
+                        "reply_comment_total": 3,
+                        "reply_comment": [
+                            {
+                                "cid": "21",
+                                "text": "Author reply",
+                                "user": {"nickname": "Creator"},
+                                "label_type": 1,
+                                "label_text": "作者",
+                                "reply_id": "20",
+                                "reply_to_reply_id": "0",
+                            },
+                            {
+                                "cid": "22",
+                                "text": "Reply to the creator",
+                                "user": {"nickname": "Reader"},
+                                "reply_id": "20",
+                                "reply_to_reply_id": "21",
+                            },
+                        ],
+                    },
+                    {
+                        "cid": "30",
+                        "text": "Reader reply only",
+                        "user": {"nickname": "Reader"},
+                        "user_digged": 1,
+                        "reply_comment_total": 1,
+                        "reply_comment": [
+                            {"text": "Regular reply", "user": {"nickname": "Reader"}}
+                        ],
+                    },
+                ],
+                "has_more": 0,
+            }
+        )
+    )
+
+    thread = CommentThread("video", "123", state="more", next_position=20)
+    page = await parser.get_comment_page(thread, 20)
+
+    labeled, embedded, ordinary = page.items
+    assert labeled.author_liked and labeled.author_replied
+    assert labeled.reply_count == 8 and labeled.replies == ()
+    assert not embedded.author_liked and embedded.author_replied
+    assert embedded.reply_count == 3
+    reply, followup = embedded.replies
+    assert (reply.author, reply.text, reply.source_id, reply.reply_id) == (
+        "Creator",
+        "Author reply",
+        "21",
+        "20",
+    )
+    assert (followup.source_id, followup.reply_id) == ("22", "21")
+    assert not ordinary.author_liked and not ordinary.author_replied
+    assert ordinary.replies[0].text == "Regular reply"
+    http.request.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_slides_extract_static_and_animated_images(
     make_parser, http, response, downloader
 ):

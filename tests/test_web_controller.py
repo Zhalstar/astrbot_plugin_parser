@@ -701,6 +701,8 @@ async def test_comment_media_uses_the_job_preview_and_preserves_unavailable_stic
                 pinned=True,
                 device="OnePlus PLU110",
                 reply_count=12,
+                author_liked=True,
+                author_replied=True,
                 replies=(
                     Comment(
                         "Author",
@@ -741,6 +743,7 @@ async def test_comment_media_uses_the_job_preview_and_preserves_unavailable_stic
     assert comment["timestamp_display"] == "11-30"
     assert comment["device"] == "OnePlus PLU110"
     assert comment["reply_count"] == 12
+    assert comment["author_liked"] and comment["author_replied"]
     assert comment["replies"][0]["reply_name"] == "Reader"
     assert comment["replies"][0]["reply_count"] is None
     assert comment["replies"][0]["device"] == ""

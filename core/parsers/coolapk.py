@@ -42,6 +42,7 @@ _IMAGE_HOSTS = ("image.coolapk.com", "avatar.coolapk.com")
 _STICKER_HOST = "static.coolapk.com"
 _IMAGE_PROXY = "https://image.coolapk1s.com/proxy?"
 _IMAGE_HEADERS = {**MOBILE_PAGE_HEADERS, "Referer": f"{_ORIGIN}/"}
+_FEED_AUTHOR_VALUES = (True, 1, "1")
 
 
 class CoolapkParser(BaseParser):
@@ -257,7 +258,13 @@ class CoolapkParser(BaseParser):
             if reply_name and reply_name == parent_name:
                 reply_id = parent_id
         replies = ()
+        author_replied = False
         if parent is None and isinstance(rows := row.get("replyRows"), list):
+            author_replied = any(
+                isinstance(child, dict)
+                and child.get("isFeedAuthor") in _FEED_AUTHOR_VALUES
+                for child in rows
+            )
             replies = tuple(
                 reply
                 for child in rows
@@ -273,7 +280,7 @@ class CoolapkParser(BaseParser):
                 is not None
             )
         avatar = self._media(row.get("userAvatar"))
-        if avatar is None and row.get("isFeedAuthor") in (True, 1, "1"):
+        if avatar is None and row.get("isFeedAuthor") in _FEED_AUTHOR_VALUES:
             avatar = feed_avatar
         return Comment(
             author=author,
@@ -286,4 +293,5 @@ class CoolapkParser(BaseParser):
             timestamp=parse_count(row.get("dateline")),
             reply_count=parse_count(row.get("replynum")),
             like_count=parse_count(row.get("likenum")),
+            author_replied=author_replied,
         )

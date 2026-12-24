@@ -126,6 +126,7 @@ async def test_coolapk_keeps_full_reply_page_when_enabled(
     first, second = result.comments
     assert (first.source_id, first.text, first.reply_count) == ("12", "第一条[强]", 3)
     assert (second.source_id, second.text) == ("13", "第二条")
+    assert not first.author_replied
     reply, followup = first.replies
     assert (reply.author, reply.reply_name, reply.text) == ("作者", "读者", "回复")
     assert reply.reply_id == first.source_id
@@ -202,6 +203,7 @@ async def test_coolapk_restores_stickers_and_available_reply_avatars(
     result = await parser.parse(*parser.search_url(_URL))
 
     (comment,) = result.comments
+    assert comment.author_replied
     before, sticker, after = comment.contents
     assert isinstance(before, TextContent) and before.text == "前文"
     assert isinstance(sticker, StickerContent) and sticker.alt == "[强]"

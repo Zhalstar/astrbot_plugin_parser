@@ -741,6 +741,8 @@ class BilibiliParser(BaseParser):
             location=location.strip() if isinstance(location, str) else "",
             pinned=pinned,
             author_liked=isinstance(up_action, dict) and up_action.get("like") is True,
+            author_replied=isinstance(up_action, dict)
+            and up_action.get("reply") is True,
         )
 
     async def parse_dynamic(self, dynamic_id: int) -> Post:

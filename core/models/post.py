@@ -83,6 +83,8 @@ class Comment:
     """原内容作者是否点过赞"""
     device: str = ""
     """平台展示的评论设备名称"""
+    author_replied: bool = False
+    """原内容作者是否回复过这条评论"""
 
     @property
     def text(self) -> str:

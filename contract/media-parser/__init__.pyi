@@ -110,6 +110,7 @@ class CommentResponse(TypedDict):
     like_count: int | None
     location: str
     author_liked: bool
+    author_replied: bool
     device: str
 
 class GalleryInfo(TypedDict):

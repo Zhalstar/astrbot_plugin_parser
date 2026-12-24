@@ -362,6 +362,8 @@ async def test_chat_comment_limit_preserves_source_total_and_selected_replies(
                 like_count=3,
                 avatar=MediaSource(load_avatar),
                 device="OnePlus PLU110",
+                author_liked=True,
+                author_replied=True,
             ),
             Comment(
                 "Alice",
@@ -422,7 +424,7 @@ async def test_chat_comment_limit_preserves_source_total_and_selected_replies(
         unavailable_avatar.assert_awaited_once()
     else:
         expected = (
-            "评论 1234\nBob（3 赞 · OnePlus PLU110）：First reply"
+            "评论 1234\nBob（3 赞 · OnePlus PLU110 · 作者赞过 · 作者回复过）：First reply"
             "\n  Carol：To Bob\n  Dan 回复 Carol：To Carol"
         )
         if delivery == "media-fallback":

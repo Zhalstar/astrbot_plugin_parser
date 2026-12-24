@@ -59,6 +59,7 @@
       "roomTags": "Tags",
       "videoAiSummary": "AI summary",
       "commentAuthorLiked": "Liked by author",
+      "commentAuthorReplied": "Author replied",
       "download": "Download",
       "copied": "Link copied and ready to share",
       "copyFailed": "Clipboard unavailable",

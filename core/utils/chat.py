@@ -238,6 +238,10 @@ def format_chat_comments(post: Post) -> str:
             details = [f"{row.like_count} 赞"] if row.like_count else []
             if device := row.device.strip():
                 details.append(device)
+            if row.author_liked:
+                details.append("作者赞过")
+            if row.author_replied:
+                details.append("作者回复过")
             metadata = f"（{' · '.join(details)}）" if details else ""
             is_reply = row is not comment
             target = reply_display_name(row, comment if is_reply else None)
