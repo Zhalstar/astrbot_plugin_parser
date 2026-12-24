@@ -36,6 +36,11 @@
       "quote": "引用原帖",
       "embed": "嵌入作品",
       "comments": "评论区",
+      "loadingComments": "正在加载评论…",
+      "commentsFailed": "评论加载失败",
+      "commentsFinished": "已加载全部评论",
+      "commentPreviewOnly": "仅提供首批评论",
+      "noComments": "暂无评论",
       "postViews": "观看量",
       "postLikes": "赞",
       "postFavorites": "收藏",
@@ -104,6 +109,7 @@
       "searchAction": "搜索",
       "searching": "正在搜索…",
       "noSearchResults": "没有找到相关内容",
+      "searchFinished": "没有更多搜索结果",
       "searchPlays": "次播放",
       "searchFailed": "搜索失败，请稍后重试"
     }

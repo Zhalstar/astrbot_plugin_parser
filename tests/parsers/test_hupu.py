@@ -152,6 +152,51 @@ async def test_mobile_hupu_uses_public_main_post(
 
 
 @pytest.mark.asyncio
+async def test_hupu_loads_followup_replies_in_score_order(
+    make_parser, http, body_response
+):
+    parser = make_parser(HupuParser)
+    parser.cfg.collection.max_comments = 1
+    http.get.side_effect = [
+        body_response(
+            '<script id="__NEXT_DATA__">'
+            + json.dumps(
+                {
+                    "props": {
+                        "pageProps": {
+                            "detail": {
+                                "thread": {
+                                    "tid": 12345,
+                                    "title": "Thread",
+                                    "content": "Main post",
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+            + "</script>"
+        )
+    ]
+    http.request.side_effect = [
+        body_response(json.dumps({"data": {"result": {"list": rows}}}))
+        for rows in (
+            [{"content": "A reply", "userName": "Reader", "pid": 2}],
+            [],
+        )
+    ]
+    post = await parser.parse(*parser.search_url("https://m.hupu.com/bbs/12345.html"))
+    assert [reply.text for reply in post.comments] == ["A reply"]
+    thread = post.comment_thread
+    assert thread.state == "more" and thread.next_position == 2
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert last.items == () and last.next_position is None
+    first, followup = (call.kwargs["params"] for call in http.request.call_args_list)
+    assert (first["page"], followup["page"], followup["order"]) == ("1", "2", "score")
+    assert first["sign"] != followup["sign"]
+
+
+@pytest.mark.asyncio
 async def test_hupu_text_post_sends_preview_card(
     make_parser, http, body_response, plugin_dir
 ):

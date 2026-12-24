@@ -24,6 +24,7 @@ from data.plugins.astrbot_plugin_parser.core.exception import (
 )
 from data.plugins.astrbot_plugin_parser.core.models import (
     Comment,
+    CommentThread,
     GalleryContent,
     ImageContent,
     LinkContent,
@@ -52,7 +53,9 @@ from data.plugins.astrbot_plugin_parser.tests.parsers.cases import (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("comments_mode", ["enabled", "disabled", "failure"])
+@pytest.mark.parametrize(
+    "comments_mode", ["enabled", "disabled", "failure", "paginated", "end"]
+)
 async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
     make_parser, monkeypatch, downloader, comments_mode
 ):
@@ -132,6 +135,14 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
     )
     monkeypatch.setattr(bilibili_module, "get_comments_lazy", fetch)
 
+    if comments_mode == "paginated":
+        fetch.return_value["cursor"] = {
+            "all_count": 81,
+            "is_end": False,
+            "pagination_reply": {"next_offset": "page-offset"},
+        }
+    elif comments_mode == "end":
+        fetch.return_value = {"cursor": {"all_count": 0, "is_end": True}, "replies": []}
     result = await parser.parse(*parser.search_url(url))
 
     assert contents_of_type(result, VideoContent)[0].description == "The post body"
@@ -139,7 +150,7 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
     assert result.view_count == 3
     assert result.extra["platform_metrics"] == {"coin_count": 0, "danmaku_count": 7}
     assert contents_of_type(result, VideoContent)[0].view_count is None
-    if comments_mode == "enabled":
+    if comments_mode in ("enabled", "paginated"):
         assert result.comment_count == 81
         assert (result.like_count, result.favorite_count, result.share_count) == (
             0,
@@ -193,9 +204,32 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
         }
     else:
         assert result.comments == []
-        assert result.comment_count == 3
+        assert result.comment_count == (0 if comments_mode == "end" else 3)
         downloader.download.assert_not_called()
-    if comments_mode == "disabled":
+    expected_state = {
+        "enabled": "preview_only",
+        "failure": "retry_first",
+        "paginated": "more",
+        "end": "end",
+    }.get(comments_mode)
+    assert (
+        result.comment_thread.state if result.comment_thread else None
+    ) == expected_state
+    if comments_mode == "paginated":
+        fetch.assert_awaited_once()
+        assert result.comment_thread is not None
+        assert result.comment_thread.next_position == "page-offset"
+        fetch.return_value = {
+            "cursor": {"all_count": 81, "is_end": True},
+            "replies": [],
+        }
+        last = await parser.get_comment_page(
+            result.comment_thread, result.comment_thread.next_position
+        )
+        assert last.next_position is None
+        assert last.items == ()
+        assert fetch.await_args.kwargs["offset"] == "page-offset"
+    elif comments_mode == "disabled":
         fetch.assert_not_awaited()
     else:
         fetch.assert_awaited_once_with(
@@ -204,6 +238,77 @@ async def test_video_comments_are_optional_and_keep_the_pinned_reply_first(
             order=OrderType.LIKE,
             credential=video.credential,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_page", [2, 0])
+async def test_bilibili_continues_by_page_number_when_preview_has_no_offset(
+    make_parser, monkeypatch, last_page
+):
+    parser = make_parser(
+        BilibiliParser, video_quality="_720P", video_codec_list=["AVC"]
+    )
+    parser.cfg.collection.max_comments = 5
+    pinned = {"rpid": 1, "member": {"uname": "Alice"}, "content": {"message": "Pinned"}}
+    newer = {"rpid": 2, "member": {"uname": "Bob"}, "content": {"message": "More"}}
+    monkeypatch.setattr(
+        bilibili_module,
+        "get_comments_lazy",
+        AsyncMock(
+            return_value={
+                "cursor": {"is_end": False, "all_count": 5300},
+                "replies": [pinned],
+            }
+        ),
+    )
+    numbered = AsyncMock(
+        side_effect=[
+            {"page": {"num": 1}, "replies": [pinned, newer]},
+            {"page": {"num": last_page}, "replies": []},
+        ]
+    )
+    monkeypatch.setattr(bilibili_module, "get_comments", numbered)
+
+    comments, total, thread = await parser._fetch_comments(
+        42, CommentResourceType.VIDEO
+    )
+    assert ([comment.source_id for comment in comments], total) == (["1"], 5300)
+    assert thread == CommentThread("1", "42", state="more", next_position=1)
+    numbered.assert_not_awaited()
+
+    page = await parser.get_comment_page(thread, thread.next_position)
+    assert [comment.source_id for comment in page.items] == ["1", "2"]
+    assert page.next_position == 2
+    last = await parser.get_comment_page(thread, page.next_position)
+    assert last.items == ()
+    assert last.next_position is None
+    assert [request.kwargs["page_index"] for request in numbered.await_args_list] == [
+        1,
+        2,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bilibili_stops_after_an_upstream_preview(make_parser, monkeypatch):
+    parser = make_parser(
+        BilibiliParser, video_quality="_720P", video_codec_list=["AVC"]
+    )
+    parser.cfg.collection.max_comments = 5
+    fetch = AsyncMock(
+        return_value={
+            "cursor": {"is_end": True, "all_count": 737},
+            "replies": [{"rpid": 1, "content": {"message": "Preview"}}],
+        }
+    )
+    monkeypatch.setattr(bilibili_module, "get_comments_lazy", fetch)
+
+    comments, total, thread = await parser._fetch_comments(
+        42, CommentResourceType.VIDEO
+    )
+
+    assert ([comment.text for comment in comments], total) == (["Preview"], 737)
+    assert thread == CommentThread("1", "42", state="preview_only")
+    fetch.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -153,6 +153,25 @@ async def test_toutiao_reads_optional_public_comments(
         downloader.download.assert_called_once_with(avatar_url, default_suffix=".jpg")
         assert (second_comment.text, second_comment.avatar) == ("Second comment", None)
         assert third_comment.text == "Third comment"
+        thread = result.comment_thread
+        assert thread.state == "more" and thread.next_position == 4
+        http.request.side_effect = [
+            body_response(
+                json.dumps(
+                    {
+                        "err_no": 0,
+                        "has_more": False,
+                        "data": [{"comment": {"id": 25, "text": "Last comment"}}],
+                    }
+                )
+            )
+        ]
+        last = await parser.get_comment_page(thread, thread.next_position)
+        assert http.request.call_args.kwargs["params"]["offset"] == 4
+        assert [(item.source_id, item.text) for item in last.items] == [
+            ("25", "Last comment")
+        ]
+        assert last.next_position is None
     else:
         assert result.comments == []
         assert result.comment_count is None

@@ -17,6 +17,7 @@ from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.dashboard.api.files import get_token_file
 from astrbot.dashboard.services.file_service import FileService
 from data.plugins.astrbot_plugin_parser.core import web_controller
+from data.plugins.astrbot_plugin_parser.core.cache import Page
 from data.plugins.astrbot_plugin_parser.core.config import ParserConfig
 from data.plugins.astrbot_plugin_parser.core.downloaders import AiohttpDownloader
 from data.plugins.astrbot_plugin_parser.core.exception import (
@@ -30,6 +31,7 @@ from data.plugins.astrbot_plugin_parser.core.exception import (
 from data.plugins.astrbot_plugin_parser.core.models import (
     Author,
     Comment,
+    CommentThread,
     FileContent,
     GalleryContent,
     ImageContent,
@@ -957,7 +959,9 @@ async def test_search_validation_and_serialization(
 
     assert response.status_code == status
     if status == 200:
-        (item,) = json.loads(bytes(response.body))
+        result = json.loads(bytes(response.body))
+        (item,) = result["items"]
+        assert result["next_page"] == 3
         assert item["candidate_id"]
         assert item["contents"] is None
         assert item["text"] is None
@@ -1025,14 +1029,14 @@ async def test_search_images_load_on_demand_for_the_search_owner(
         title="No cover",
         url="https://m.weibo.cn/detail/789",
     )
-    discarded = Post(
+    extra = Post(
         candidate.platform,
         contents=None,
         source_id="999",
-        title="Outside the display limit",
+        title="Fourth candidate in the platform page",
         url="https://m.weibo.cn/detail/999",
     )
-    results = [candidate, unavailable, no_cover, discarded]
+    results = [candidate, unavailable, no_cover, extra]
     monkeypatch.setattr(
         controller.service, "searchable_platforms", lambda: [Platform("weibo", "微博")]
     )
@@ -1043,12 +1047,13 @@ async def test_search_images_load_on_demand_for_the_search_owner(
         response = await controller.search()
 
     assert response.status_code == 200
-    result, missing, plain = json.loads(bytes(response.body))
+    page = json.loads(bytes(response.body))
+    result, missing, plain, fourth = page["items"]
+    assert page["next_page"] == 2
+    assert fourth["url"] == extra.url
     search.assert_awaited_once_with("weibo", "query", page=1, count=3)
     assert len(results) == 4
-    assert [entry.post for entry in controller._search_candidates.values()] == results[
-        :3
-    ]
+    assert [entry.post for entry in controller._search_candidates.values()] == results
     key = result["candidate_id"]
     assert result["cover"]["url"] is None
     assert result["author"]["avatar"]["url"] is None
@@ -1096,6 +1101,145 @@ async def test_search_images_load_on_demand_for_the_search_owner(
 
 
 @pytest.mark.asyncio
+async def test_comment_preview_reports_its_limit_without_offering_a_next_page(
+    controller: WebController, monkeypatch: pytest.MonkeyPatch
+):
+    controller.config.collection.max_comments = 5
+    post = Post(
+        Platform("bilibili", "Bilibili"),
+        comments=[Comment("Author", contents=(TextContent("Preview"),))],
+        comment_count=737,
+        comment_thread=CommentThread("1", "42", state="preview_only"),
+    )
+    monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=post))
+    job = ParseJob(owner="owner")
+
+    await controller._parse_job(job, "video URL")
+
+    assert job.result["comments"][0]["contents"] == [{"text": "Preview"}]
+    assert job.result["comment_state"] == "commentPreviewOnly"
+    assert job.result["comment_page"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "position", "can_load"),
+    [("end", None, False), ("retry_first", None, True), ("more", 0, True)],
+)
+async def test_initial_comment_state_controls_whether_webui_can_load(
+    controller: WebController,
+    monkeypatch: pytest.MonkeyPatch,
+    state,
+    position,
+    can_load,
+):
+    controller.config.collection.max_comments = 5
+    thread = CommentThread("video", "42", state=state, next_position=position)
+    post = Post(Platform("bilibili", "Bilibili"), comment_thread=thread)
+    monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=post))
+    load = AsyncMock(return_value=Page(()))
+    monkeypatch.setattr(controller.service, "get_comment_page", load)
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+
+    await controller._parse_job(job, "video URL")
+
+    continuation = job.result["comment_page"]
+    if not can_load:
+        assert continuation is None and not job.comment_feeds
+        return
+    assert continuation["loaded"] == (state == "more")
+    with bind_request(
+        query=f"id=post&feed={continuation['feed']}&cursor={continuation['cursor']}"
+    ):
+        assert (await controller.comments()).status_code == 200
+    load.assert_awaited_once_with("bilibili", thread, position)
+
+
+@pytest.mark.asyncio
+async def test_comment_pages_are_private_retryable_and_keep_the_next_position(
+    controller: WebController, monkeypatch: pytest.MonkeyPatch
+):
+    controller.config.collection.max_comments = 1
+    thread = CommentThread("video", "42", state="more", next_position="first-offset")
+    inline = Comment("Pinned", source_id="1", contents=(TextContent("First"),))
+    new = Comment("Viewer", source_id="2", contents=(TextContent("Second"),))
+    buffered = Comment("Viewer", source_id="3", contents=(TextContent("Buffered"),))
+    post = Post(
+        Platform("bilibili", "Bilibili"),
+        comments=[inline, buffered],
+        comment_thread=thread,
+    )
+    parse = AsyncMock(return_value=post)
+    load = AsyncMock(
+        side_effect=[
+            TimeoutError,
+            Page((inline,), next_position="offset"),
+            Page((inline, new), total=3),
+        ]
+    )
+    monkeypatch.setattr(controller.service, "parse_url", parse)
+    monkeypatch.setattr(controller.service, "get_comment_page", load)
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+    await controller._parse_job(job, "video URL")
+    assert job.result["comment_preview_limit"] == 1
+    assert [comment["source_id"] for comment in job.result["comments"]] == ["1", "3"]
+    load.assert_not_awaited()
+    start = job.result["comment_page"]
+    assert start["loaded"]
+    query = f"id=post&feed={start['feed']}&cursor={start['cursor']}"
+
+    with bind_request(query=query, username="other"):
+        assert (await controller.comments()).status_code == 404
+    load.assert_not_awaited()
+    with bind_request(query=query):
+        assert (await controller.comments()).status_code == 502
+        first = json.loads(bytes((await controller.comments()).body))
+        assert first["comments"] == []
+        assert first["next_cursor"]
+        assert json.loads(bytes((await controller.comments()).body)) == first
+    load.assert_awaited_with("bilibili", thread, "first-offset")
+    assert load.await_count == 2
+
+    with bind_request(
+        query=f"id=post&feed={start['feed']}&cursor={first['next_cursor']}"
+    ):
+        final = json.loads(bytes((await controller.comments()).body))
+    assert [item["source_id"] for item in final["comments"]] == ["2"]
+    assert final["comment_count"] == 3
+    assert final["next_cursor"] is None
+    load.assert_awaited_with("bilibili", thread, "offset")
+
+
+@pytest.mark.asyncio
+async def test_comment_scroll_stops_when_upstream_repeats_a_batch(
+    controller: WebController, monkeypatch: pytest.MonkeyPatch
+):
+    controller.config.collection.max_comments = 1
+    thread = CommentThread("article", "42", state="more", next_position=2)
+    post = Post(Platform("csdn", "CSDN"), comment_thread=thread)
+    batch = (Comment("Reader", contents=(TextContent("Another comment"),)),)
+    load = AsyncMock(
+        side_effect=[Page(batch, next_position=3), Page(batch, next_position=4)]
+    )
+    monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=post))
+    monkeypatch.setattr(controller.service, "get_comment_page", load)
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+    await controller._parse_job(job, "article URL")
+    page = job.result["comment_page"]
+    query = f"id=post&feed={page['feed']}"
+
+    with bind_request(query=f"{query}&cursor={page['cursor']}"):
+        second = json.loads(bytes((await controller.comments()).body))
+    with bind_request(query=f"{query}&cursor={second['next_cursor']}"):
+        assert (await controller.comments()).status_code == 502
+
+    assert job.comment_feeds[page["feed"]].position == 3
+
+
+@pytest.mark.asyncio
 async def test_selected_search_post_fills_missing_parse_metadata(
     controller: WebController, monkeypatch: pytest.MonkeyPatch
 ):
@@ -1119,7 +1263,7 @@ async def test_selected_search_post_fills_missing_parse_metadata(
     )
     with bind_request({"platform": platform.name, "keyword": "query"}):
         response = await controller.search()
-    (item,) = json.loads(bytes(response.body))
+    (item,) = json.loads(bytes(response.body))["items"]
     assert item["duration"] == 0
     assert item["view_count"] == 0
 

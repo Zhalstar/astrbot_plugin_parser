@@ -172,6 +172,15 @@ async def test_post_requests_limited_comments_and_keeps_the_returned_batch(
     load_sheet.assert_awaited_once()
     assert http.get.call_count == 2
     assert http.get.call_args.kwargs["params"]["limit"] == 1
+    thread = post.comment_thread
+    assert thread.state == "more" and thread.next_position == 2
+    http.get.side_effect = [
+        response({"status": "ok", "result": {"comment": {"comments": []}}})
+    ]
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert last.items == () and last.next_position is None
+    params = http.get.call_args.kwargs["params"]
+    assert (params["page"], params["is_first"], params["limit"]) == (2, 0, 1)
 
 
 def test_post_body_images_require_https_cdn(downloader):

@@ -9,6 +9,7 @@ from aiohttp import ClientError
 
 from data.plugins.astrbot_plugin_parser.core.exception import ParseException
 from data.plugins.astrbot_plugin_parser.core.models import (
+    CommentThread,
     GalleryContent,
     ImageContent,
     LivePhotoContent,
@@ -96,6 +97,8 @@ async def test_slides_parse_comments_from_signed_web_request(
                         },
                     ],
                     "total": 12,
+                    "has_more": 1,
+                    "cursor": 4,
                 }
             )
         ),
@@ -144,6 +147,9 @@ async def test_slides_parse_comments_from_signed_web_request(
     )
     assert sticker_download.kwargs["backup_urls"] == (static,)
     assert result.comment_count == 12
+    assert result.comment_thread is not None
+    assert result.comment_thread.state == "more"
+    assert result.comment_thread.next_position == 4
     comment_request, catalog_request = http.request.call_args_list
     method, request_url = comment_request.args
     parsed = urlsplit(request_url)
@@ -159,6 +165,45 @@ async def test_slides_parse_comments_from_signed_web_request(
     assert headers["Referer"] == f"https://www.douyin.com/note/{work_id}"
     assert headers["Cookie"] == "sessionid=test"
     assert "Cookie" not in catalog_request.kwargs["headers"]
+
+
+@pytest.mark.asyncio
+async def test_douyin_comment_page_uses_native_cursor_and_reports_empty_end(
+    make_parser, http, body_response
+):
+    parser = make_parser(DouyinParser)
+    parser.cfg.collection.max_comments = 3
+    thread = CommentThread("note", "123", state="retry_first")
+    http.request.side_effect = [
+        body_response(
+            json.dumps(
+                {
+                    "comments": [
+                        {"text": "Hello", "user": {"nickname": "Reader"}, "cid": "7"}
+                    ],
+                    "cursor": 20,
+                    "has_more": 1,
+                }
+            )
+        ),
+        body_response(
+            json.dumps({"status_code": 0, "comments": None, "total": 0, "has_more": 0})
+        ),
+    ]
+    first = await parser.get_comment_page(thread, None)
+    assert [comment.source_id for comment in first.items] == ["7"]
+    assert first.next_position == 20
+    last = await parser.get_comment_page(thread, first.next_position)
+    assert last.next_position is None
+    assert last.items == ()
+    assert not last.first_page_only
+    queries = [
+        parse_qs(urlsplit(call.args[1]).query) for call in http.request.call_args_list
+    ]
+    assert [(query["cursor"], query["count"]) for query in queries] == [
+        (["0"], ["3"]),
+        (["20"], ["20"]),
+    ]
 
 
 @pytest.mark.asyncio

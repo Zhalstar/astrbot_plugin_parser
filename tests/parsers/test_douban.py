@@ -304,6 +304,36 @@ async def test_group_topic_preserves_body_photo_order(
 
 
 @pytest.mark.asyncio
+async def test_douban_topic_offset_counts_only_ordinary_rows(
+    make_parser, http, body_response
+):
+    parser = make_parser(DoubanParser)
+    parser.cfg.collection.max_comments = 1
+    http.get.side_effect = [
+        body_response('{"id":"123", "title":"Topic", "content":"<p>Body</p>"}')
+    ]
+    popular = {"id": "1", "text": "Popular", "author": {"name": "Ada"}}
+    ordinary = {"id": "2", "text": "Ordinary", "author": {"name": "Bob"}}
+    http.request.side_effect = [
+        body_response(
+            json.dumps({"popular_comments": [popular], "comments": [ordinary]})
+        ),
+        body_response(json.dumps({"popular_comments": [popular], "comments": []})),
+    ]
+
+    post = await parser.parse(
+        *parser.search_url("https://www.douban.com/group/topic/123/")
+    )
+
+    assert [comment.text for comment in post.comments] == ["Popular", "Ordinary"]
+    thread = post.comment_thread
+    assert thread.state == "more" and thread.next_position == 1
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert http.request.call_args.kwargs["params"] == {"count": "1", "start": "1"}
+    assert last.items == () and last.next_position is None
+
+
+@pytest.mark.asyncio
 async def test_group_topic_rejects_mismatched_api_result(
     make_parser, http, body_response
 ):

@@ -251,6 +251,7 @@ class PluginConfig(ConfigNode):
         self.sample_file = self.plugin_dir / "tests" / "parsers" / "cases.toml"
         self.resource_dir = self.plugin_dir / "resources"
         self.logo_dir = self.plugin_dir / "views" / "parser" / "logos"
+        self.astrbot_logo_path = self.resource_dir / "astrbot-logo.svg"
         self.font_path = self.resource_dir / "HYSongYunLangHeiW-1.ttf"
         self.parser = ParserConfig(self.parsers_template)
 

@@ -7,12 +7,14 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..downloaders import AiohttpDownloader
 from ..exception import ContentUnavailableError, ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     Platform,
     Post,
 )
@@ -22,6 +24,7 @@ from ..utils.comments import (
     fetch_comment_json,
     html_comment_content,
     parse_comment_count,
+    parse_comment_id,
 )
 from ..utils.url import is_trusted_https_url
 from ..utils.webpage import fetch_public_page
@@ -170,7 +173,9 @@ class CSDNParser(BaseParser):
         title = heading.get_text(strip=True)
         author_node = page.select_one(".article-info-box .follow-nickName")
         author = author_node.get_text(strip=True) if author_node else account
-        comments, comment_count = await self._fetch_comments(article_id, final_url)
+        comments, comment_count, comment_thread = await self._initial_comments(
+            "article", final_url
+        )
         return Post(
             platform=self.platform,
             source_id=article_id,
@@ -180,30 +185,37 @@ class CSDNParser(BaseParser):
             contents=contents,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
         )
 
-    async def _fetch_comments(
-        self, article_id: str, url: str
-    ) -> tuple[list[Comment], int | None]:
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one CSDN article comment page by page number."""
+        page = 1 if position is None else position
+        if type(page) is not int or page < 1:
+            raise ParseException("Invalid CSDN comment page")
+        url = thread.source_id
+        route = fullmatch(self.ARTICLE_PATH, urlsplit(url).path)
+        if route is None:
+            raise ParseException("Invalid CSDN comment resource")
+        article_id = route["id"]
         limit = self.cfg.collection.max_comments
-        if limit <= 0:
-            return [], None
 
         payload = await fetch_comment_json(
             self.session,
             f"https://blog.csdn.net/phoenix/web/v1/comment/list/{article_id}",
             "POST",
-            params={"page": 1, "size": limit, "fold": "unfold", "commentId": ""},
+            params={"page": page, "size": limit, "fold": "unfold", "commentId": ""},
             headers={"Referer": url},
         )
         data = payload.get("data")
-        if payload.get("code") != 200 or not isinstance(data, dict):
-            return [], None
-
-        total = parse_comment_count(data.get("count"))
-        rows = data.get("list")
-        if not isinstance(rows, list):
-            return [], total
+        if (
+            payload.get("code") != 200
+            or not isinstance(data, dict)
+            or not isinstance(rows := data.get("list"), list)
+        ):
+            raise ParseException("CSDN did not return comment rows")
 
         comments = []
         for entry in rows:
@@ -222,6 +234,7 @@ class CSDNParser(BaseParser):
                         Comment(
                             author=author.strip() if isinstance(author, str) else "",
                             contents=contents,
+                            source_id=parse_comment_id(row.get("commentId")),
                             like_count=parse_comment_count(row.get("digg")),
                             avatar=self.downloader.download(
                                 avatar_url, default_suffix=".jpg"
@@ -230,4 +243,8 @@ class CSDNParser(BaseParser):
                             else None,
                         )
                     )
-        return comments, total
+        return Page(
+            tuple(comments),
+            next_position=page + 1 if rows else None,
+            total=parse_comment_count(data.get("count")),
+        )

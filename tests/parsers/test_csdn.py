@@ -241,6 +241,16 @@ async def test_csdn_reads_optional_public_comments(
             5,
         )
         assert comment.avatar is downloader.download.return_value
+        thread = result.comment_thread
+        assert thread.state == "more" and thread.next_position == 2
+        http.request.side_effect = [
+            body_response('{"code": 200, "data": {"list": []}}')
+        ]
+        last = await parser.get_comment_page(thread, thread.next_position)
+        assert last.items == () and last.next_position is None
+        assert http.request.call_args.kwargs["params"]["page"] == 2
+        assert http.request.call_args.kwargs["params"]["size"] == 1
+        assert http.request.call_args.kwargs["headers"]["Referer"] == url
         downloader.download.assert_called_once_with(avatar_url, default_suffix=".jpg")
     else:
         assert result.comments == []

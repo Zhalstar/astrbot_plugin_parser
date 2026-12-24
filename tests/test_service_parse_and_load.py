@@ -14,12 +14,14 @@ from data.plugins.astrbot_plugin_parser.core.exception import (
     UnsupportedLinkError,
 )
 from data.plugins.astrbot_plugin_parser.core.models import (
+    Comment,
     MediaSource,
     Platform,
     Post,
 )
 from data.plugins.astrbot_plugin_parser.core.models import media as media_model
 from data.plugins.astrbot_plugin_parser.core.parsers import BaseParser
+from data.plugins.astrbot_plugin_parser.core.parsers.qzone.parser import QZoneParser
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
 
 
@@ -77,7 +79,7 @@ async def test_parse_message_deduplicates_links_and_aliases_per_session(
         assert parser.parse.await_count == 2
         other_room = await service.parse_message(canonical, "another-room")
         assert other_room is not None and other_room.url == canonical
-        assert parser.parse.await_count == 3
+        assert parser.parse.await_count == 2
 
         explicit = await service.parse_url(canonical)
         assert explicit.url == canonical
@@ -88,11 +90,79 @@ async def test_parse_message_deduplicates_links_and_aliases_per_session(
             await service.parse_url(canonical, platform_name="bilibili")
         ).url == canonical
         parser.search_url.assert_called_once_with(canonical)
+        assert parser.parse.await_count == 2
         with pytest.raises(UnsupportedLinkError, match="disabled"):
             await service.parse_url(canonical, platform_name="disabled")
         parser.search_url.side_effect = ParseException("unsupported URL")
         with pytest.raises(UnsupportedLinkError, match="unsupported URL"):
             await service.parse_url(canonical, platform_name="bilibili")
+    finally:
+        await service.terminate()
+
+
+@pytest.mark.asyncio
+async def test_post_cache_separates_link_variants_and_comment_settings(
+    make_parser_config,
+):
+    config = make_parser_config("example")
+    config.collection.max_comments = 3
+    service = ParserService(config)
+    platform = Platform("example", "Example")
+
+    async def parse(keyword, match):
+        return Post(
+            platform,
+            title=match.string,
+            comments=[Comment("Author")] if config.collection.max_comments else [],
+        )
+
+    parser = Mock(
+        spec=BaseParser,
+        platform=platform,
+        parse=AsyncMock(side_effect=parse),
+    )
+    service._key_patterns = [("example", re.compile(r"https://example\.com/post"))]
+    service._parser_map["example"] = parser
+    first_link = "https://example.com/post?page=1"
+    second_link = "https://example.com/post?page=2"
+
+    assert (await service.parse_url(first_link)).title == first_link
+    assert (await service.parse_url(second_link)).title == second_link
+    assert (await service.parse_url(first_link)).comments
+    assert parser.parse.await_count == 2
+
+    config.collection.max_comments = 0
+    assert (await service.parse_url(first_link)).comments == []
+    assert parser.parse.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_qzone_reuses_posts_and_refreshes_after_cookie_save(
+    make_parser_config, monkeypatch
+):
+    config = make_parser_config("qzone")
+    config.parser = ParserConfig(
+        [{"__template_key": "qzone", "enable": True, "cookies": "uin=o123; p_skey=old"}]
+    )
+    service = ParserService(config)
+    url = "https://h5.qzone.qq.com/ugc/share/?cellid=42"
+    upstream = AsyncMock(
+        side_effect=[
+            Post(QZoneParser.platform, title="First result"),
+            Post(QZoneParser.platform, title="Fresh result"),
+        ]
+    )
+    monkeypatch.setattr(QZoneParser, "parse", upstream)
+
+    await service.initialize()
+    try:
+        assert (await service.parse_url(url)).title == "First result"
+        assert (await service.parse_url(url)).title == "First result"
+        upstream.assert_awaited_once()
+
+        assert service.set_platform_cookies("qzone", "uin=o123; p_skey=new")
+        assert (await service.parse_url(url)).title == "Fresh result"
+        assert upstream.await_count == 2
     finally:
         await service.terminate()
 

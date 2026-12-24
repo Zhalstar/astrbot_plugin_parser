@@ -183,7 +183,29 @@ button:disabled { opacity: .55; cursor: default; }
   gap: 14px;
   margin: 16px 0 4px;
 }
-.platform-search-results > .status { grid-column: 1 / -1; }
+.pagination-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 8px 0;
+  overflow-anchor: none;
+}
+.pagination-actions .status:empty { display: none; }
+.pagination-actions:has(> .status:empty:only-child):not(.awaiting-page) { display: none; }
+.pagination-actions.awaiting-page {
+  min-height: 1px;
+  margin: 0;
+}
+.pagination-retry {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
 .search-result {
   min-width: 0;
   display: flex;

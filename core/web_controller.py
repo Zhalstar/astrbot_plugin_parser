@@ -5,7 +5,7 @@ import base64
 import json
 import tomllib
 from collections import OrderedDict
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Hashable, Iterable
 from contextlib import aclosing
 from dataclasses import asdict, dataclass, field
 from math import isfinite
@@ -26,6 +26,7 @@ from astrbot.api.web import (
 from astrbot.core import file_token_service
 from astrbot.core.utils.media_utils import MEDIA_MIME_EXTENSIONS
 
+from .cache import PagePosition
 from .config import PluginConfig
 from .exception import (
     ContentUnavailableError,
@@ -38,6 +39,7 @@ from .exception import (
 from .models import (
     AudioContent,
     Comment,
+    CommentThread,
     FileContent,
     ImageContent,
     LinkContent,
@@ -273,6 +275,19 @@ class WebItem:
 
 
 @dataclass(slots=True)
+class CommentFeed:
+    platform: str
+    thread: CommentThread
+    cursor: str | None = field(default_factory=lambda: uuid4().hex)
+    position: PagePosition | None = None
+    positions: set[PagePosition] = field(default_factory=set)
+    seen: set[str] = field(default_factory=set)
+    batches: set[frozenset[Hashable]] = field(default_factory=set)
+    previous_cursor: str | None = None
+    previous_page: dict | None = None
+
+
+@dataclass(slots=True)
 class ParseJob:
     owner: str | None
     status: str = "parsing"
@@ -280,8 +295,45 @@ class ParseJob:
     error: str | None = None
     items: list[WebItem] = field(default_factory=list)
     assets: dict[MediaSource, WebAsset] = field(default_factory=dict)
+    items_by_source: dict[MediaSource, list[WebItem]] = field(default_factory=dict)
+    sticker_indexes: dict[MediaSource, int] = field(default_factory=dict)
+    comment_feeds: dict[str, CommentFeed] = field(default_factory=dict)
+    comment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     task: asyncio.Task[None] | None = None
     expires: float = 0
+
+    def add_item(self, item: WebItem, source: MediaSource | None = None) -> int:
+        index = len(self.items)
+        self.items.append(item)
+        if source is not None:
+            if (asset := self.assets.get(source)) is None:
+                asset = self.assets[source] = WebAsset(source)
+            item.asset = asset
+            siblings = self.items_by_source.setdefault(source, [])
+            if asset.status == "ready":
+                item.preview_url = next(
+                    (
+                        sibling.preview_url
+                        for sibling in siblings
+                        if sibling.kind == item.kind and sibling.preview_url
+                    ),
+                    None,
+                )
+            siblings.append(item)
+        return index
+
+    def add_image(self, image: ImageContent | MediaSource | None) -> int | None:
+        if isinstance(image, ImageContent):
+            return self.add_item(WebItem.from_content(image), image.source)
+        return self.add_item(WebItem("image"), image) if image is not None else None
+
+    def add_content_media(self, content: MediaContent) -> int:
+        cover = None
+        if isinstance(content, (VideoContent, AudioContent)):
+            cover = self.add_image(content.cover)
+        elif isinstance(content, LivePhotoContent):
+            cover = self.add_image(content.preview)
+        return self.add_item(WebItem.from_content(content, cover=cover), content.source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +371,7 @@ class WebController:
             ),
             ("/parse", self.parse, ["POST"], "Start link parsing"),
             ("/result", self.result, ["GET"], "Read a parse result"),
+            ("/comments", self.comments, ["GET"], "Load a comment page"),
             ("/media/download", self.download, ["GET"], "Download parsed media"),
             ("/login", self.login, ["GET"], "Stream platform login status"),
             ("/login/check", self.check_login, ["POST"], "Check platform credentials"),
@@ -432,7 +485,7 @@ class WebController:
                     for char in cookies
                 ):
                     return error_response("invalidCookie", status_code=400)
-                self.config.set_cookies(name, cookies.strip())
+                self.service.set_platform_cookies(name, cookies.strip())
             else:
                 return error_response("invalidInput", status_code=400)
         except Exception as exc:
@@ -461,7 +514,7 @@ class WebController:
             or len(keyword) > 200
             or not isinstance(page, int)
             or isinstance(page, bool)
-            or page < 1
+            or not 1 <= page <= 999999
         ):
             return error_response("invalidInput", status_code=400)
         if platform not in {item.name for item in self.service.searchable_platforms()}:
@@ -483,7 +536,7 @@ class WebController:
             candidates.popitem(last=False)
 
         items = []
-        for post in posts[:count]:
+        for post in posts:
             assets = {}
             item = serialize_post(post, assets)
             for asset in assets.values():
@@ -495,7 +548,9 @@ class WebController:
                 request.username, post, now + self.config.result_ttl
             )
             items.append({**item, "candidate_id": key})
-        return json_response(items)
+        return json_response(
+            {"items": items, "next_page": page + 1 if posts and page < 999999 else None}
+        )
 
     async def search_thumbnail(self):
         """Publish a cover or author avatar from the caller's search results."""
@@ -645,6 +700,109 @@ class WebController:
             }
         )
 
+    async def comments(self):
+        """Read one comment page using the parse job's continuation token."""
+        job = self._current_job()
+        if job is None:
+            return error_response("expiredResult", status_code=404)
+        feed_id = request.query.get("feed", "")
+        cursor = request.query.get("cursor", "")
+        feed = job.comment_feeds.get(feed_id)
+        if feed is None or not cursor:
+            return error_response("invalidInput", status_code=400)
+
+        async with job.comment_lock:
+            if self._current_job() is not job:
+                return error_response("expiredResult", status_code=404)
+            if cursor == feed.previous_cursor and feed.previous_page is not None:
+                return json_response(
+                    {
+                        **feed.previous_page,
+                        "media": [item.to_payload() for item in job.items],
+                    }
+                )
+            if cursor != feed.cursor:
+                return error_response("invalidInput", status_code=400)
+            try:
+                async with asyncio.timeout(self.config.network.common_timeout):
+                    page = await self.service.get_comment_page(
+                        feed.platform, feed.thread, feed.position
+                    )
+                if (
+                    page.next_position is not None
+                    and page.next_position in feed.positions
+                ):
+                    raise ParseException("Comment pagination repeated a position")
+                batch = frozenset(
+                    comment.source_id
+                    or (
+                        comment.author,
+                        comment.timestamp,
+                        comment.text,
+                        tuple(
+                            part.source.url
+                            for part in comment.contents
+                            if isinstance(part, ImageContent)
+                        ),
+                    )
+                    for comment in page.items
+                )
+                if page.next_position is not None and batch and batch in feed.batches:
+                    raise ParseException("Comment pagination repeated a batch")
+            except LoginRequiredError:
+                return error_response("loginRequired", status_code=403)
+            except Exception as exc:
+                logger.debug(
+                    "Could not load %s comments (%s)", feed.platform, type(exc).__name__
+                )
+                return error_response("commentsFailed", status_code=502)
+
+            if self._current_job() is not job:
+                return error_response("expiredResult", status_code=404)
+            comments = []
+            for comment in page.items:
+                if comment.source_id:
+                    if comment.source_id in feed.seen:
+                        continue
+                    feed.seen.add(comment.source_id)
+                comments.append(comment)
+
+            sources_before = set(job.assets)
+            serialized = self._serialize_comments(job, comments)
+            sources = tuple(
+                source for source in job.assets if source not in sources_before
+            )
+            if batch:
+                feed.batches.add(batch)
+            feed.position = page.next_position
+            if feed.position is not None:
+                feed.positions.add(feed.position)
+            feed.previous_cursor = cursor
+            feed.cursor = uuid4().hex if feed.position is not None else None
+            result = {
+                "comments": serialized,
+                "next_cursor": feed.cursor,
+                "comment_count": page.total,
+                "first_page_only": page.first_page_only,
+            }
+            feed.previous_page = result
+            try:
+                await self._load_job_assets(
+                    job,
+                    sources,
+                    platform=feed.platform,
+                    timeout=self.config.network.common_timeout,
+                )
+            finally:
+                for source in sources:
+                    asset = job.assets[source]
+                    if asset.status == "pending":
+                        asset.status = "failed"
+                        asset.error = "mediaUnavailable"
+            return json_response(
+                {**result, "media": [item.to_payload() for item in job.items]}
+            )
+
     async def download(self):
         job = self._current_job()
         index = request.query.get("item", -1, type=int)
@@ -655,49 +813,19 @@ class WebController:
             return error_response("mediaUnavailable", status_code=404)
         return file_response(asset.path, filename=asset.name or asset.path.name)
 
-    async def _parse_job(
-        self,
-        job: ParseJob,
-        text: str,
-        platform: str | None = None,
-        *,
-        candidate: Post | None = None,
-    ) -> None:
-        items_by_source: dict[MediaSource, list[WebItem]] = {}
-        sticker_indexes: dict[MediaSource, int] = {}
+    def _serialize_comments(
+        self, job: ParseJob, comments: Iterable[Comment]
+    ) -> list[dict]:
         now = time()
-
-        def add_item(item: WebItem, source: MediaSource | None = None) -> int:
-            index = len(job.items)
-            job.items.append(item)
-            if source is not None:
-                if (asset := job.assets.get(source)) is None:
-                    asset = job.assets[source] = WebAsset(source)
-                item.asset = asset
-                items_by_source.setdefault(source, []).append(item)
-            return index
-
-        def add_image(image: ImageContent | MediaSource | None) -> int | None:
-            if isinstance(image, ImageContent):
-                return add_item(WebItem.from_content(image), image.source)
-            return add_item(WebItem("image"), image) if image is not None else None
-
-        def add_content_media(content: MediaContent) -> int:
-            cover = None
-            if isinstance(content, (VideoContent, AudioContent)):
-                cover = add_image(content.cover)
-            elif isinstance(content, LivePhotoContent):
-                cover = add_image(content.preview)
-            return add_item(WebItem.from_content(content, cover=cover), content.source)
 
         def serialize_comment(comment: Comment) -> dict:
             contents = []
             for part in iter_content_items(comment.contents):
                 if isinstance(part, StickerContent):
                     source = part.source
-                    if (sticker := sticker_indexes.get(source)) is None:
-                        sticker = add_item(WebItem("image"), source)
-                        sticker_indexes[source] = sticker
+                    if (sticker := job.sticker_indexes.get(source)) is None:
+                        sticker = job.add_item(WebItem("image"), source)
+                        job.sticker_indexes[source] = sticker
                     contents.append(
                         {
                             "text": part.alt,
@@ -708,7 +836,7 @@ class WebController:
                 elif isinstance(part, TextContent):
                     contents.append({"text": part.text})
                 elif isinstance(part, MediaContent):
-                    contents.append({"media": add_content_media(part)})
+                    contents.append({"media": job.add_content_media(part)})
             return {
                 "author": comment.author,
                 "timestamp": comment.timestamp,
@@ -716,7 +844,7 @@ class WebController:
                     comment.timestamp, self.config.timezone, now=now
                 ),
                 "like_count": comment.like_count,
-                "avatar": add_image(comment.avatar),
+                "avatar": job.add_image(comment.avatar),
                 "contents": contents,
                 "replies": [],
                 "reply_count": comment.reply_count,
@@ -728,6 +856,27 @@ class WebController:
                 "pinned": comment.pinned,
                 "author_liked": comment.author_liked,
             }
+
+        return [
+            {
+                **serialize_comment(comment),
+                "replies": [serialize_comment(reply) for reply in comment.replies],
+            }
+            for comment in comments
+        ]
+
+    async def _parse_job(
+        self,
+        job: ParseJob,
+        text: str,
+        platform: str | None = None,
+        *,
+        candidate: Post | None = None,
+    ) -> None:
+        add_item = job.add_item
+        add_image = job.add_image
+        add_content_media = job.add_content_media
+        sources: tuple[MediaSource, ...] = ()
 
         def serialize_preview(post: Post, *, include_reference: bool = True) -> dict:
             author = None
@@ -802,6 +951,27 @@ class WebController:
             if cover_index is None:
                 cover_index = add_image(post.cover)
 
+            comment_page = None
+            comment_state = None
+            thread = post.comment_thread
+            if thread is not None and thread.state == "preview_only":
+                comment_state = "commentPreviewOnly"
+            elif thread is not None and thread.state in ("more", "retry_first"):
+                feed_id = uuid4().hex
+                position = thread.next_position
+                feed = CommentFeed(post.platform.name, thread, position=position)
+                if position is not None:
+                    feed.positions.add(position)
+                feed.seen.update(
+                    comment.source_id for comment in post.comments if comment.source_id
+                )
+                job.comment_feeds[feed_id] = feed
+                comment_page = {
+                    "feed": feed_id,
+                    "cursor": feed.cursor,
+                    "loaded": thread.state == "more",
+                }
+
             return {
                 "platform": asdict(post.platform),
                 "source_id": post.source_id,
@@ -813,16 +983,11 @@ class WebController:
                 "url": post.url,
                 "cover": cover_index,
                 "items": indexes,
-                "comments": [
-                    {
-                        **serialize_comment(comment),
-                        "replies": [
-                            serialize_comment(reply) for reply in comment.replies
-                        ],
-                    }
-                    for comment in post.comments
-                ],
+                "comments": self._serialize_comments(job, post.comments),
+                "comment_page": comment_page,
+                "comment_state": comment_state,
                 "comment_count": post.comment_count,
+                "comment_preview_limit": max(0, self.config.collection.max_comments),
                 # The WebUI formats these metrics from their numeric values.
                 "view_count": post.view_count,
                 "like_count": post.like_count,
@@ -838,36 +1003,11 @@ class WebController:
                 else:
                     post = await self.service.parse_search_result(candidate)
                 job.result = serialize_preview(post)
-                if job.assets:
+                if sources := tuple(job.assets):
                     job.status = "media"
-                    async with aclosing(
-                        self.service.load_media(sources=job.assets)
-                    ) as updates:
-                        async for update in updates:
-                            if update.error is not None and not isinstance(
-                                update.error, DownloadLimitException
-                            ):
-                                cause = update.error.__cause__ or update.error
-                                logger.warning(
-                                    "Parser WebUI could not load %s media (%s)",
-                                    post.platform.name,
-                                    type(cause).__name__,
-                                )
-                            asset = job.assets[update.source]
-                            if update.path is not None:
-                                await self._publish_asset(
-                                    asset,
-                                    items_by_source[update.source],
-                                    update.path,
-                                    update.size_bytes,
-                                )
-                            else:
-                                asset.status = "failed"
-                                asset.error = (
-                                    "limit"
-                                    if isinstance(update.error, DownloadLimitException)
-                                    else "mediaUnavailable"
-                                )
+                    await self._load_job_assets(
+                        job, sources, platform=post.platform.name
+                    )
                 job.status = "done"
         except UnsupportedLinkError:
             job.error = "unsupported"
@@ -890,13 +1030,53 @@ class WebController:
             )
             job.error = "parseFailed"
         finally:
-            for asset in job.assets.values():
+            for source in sources:
+                asset = job.assets[source]
                 if asset.status == "pending":
                     asset.status = "failed"
                     asset.error = job.error or "mediaUnavailable"
             if job.error:
                 job.status = "done" if job.result else "failed"
             job.expires = monotonic() + self.config.result_ttl
+
+    async def _load_job_assets(
+        self,
+        job: ParseJob,
+        sources: tuple[MediaSource, ...],
+        *,
+        platform: str,
+        timeout: float | None = None,
+    ) -> None:
+        if not sources:
+            return
+        async with aclosing(
+            self.service.load_media(sources=sources, timeout=timeout)
+        ) as updates:
+            async for update in updates:
+                if update.error is not None and not isinstance(
+                    update.error, DownloadLimitException
+                ):
+                    cause = update.error.__cause__ or update.error
+                    logger.warning(
+                        "Parser WebUI could not load %s media (%s)",
+                        platform,
+                        type(cause).__name__,
+                    )
+                asset = job.assets[update.source]
+                if update.path is not None:
+                    await self._publish_asset(
+                        asset,
+                        job.items_by_source[update.source],
+                        update.path,
+                        update.size_bytes,
+                    )
+                else:
+                    asset.status = "failed"
+                    asset.error = (
+                        "limit"
+                        if isinstance(update.error, DownloadLimitException)
+                        else "mediaUnavailable"
+                    )
 
     async def _publish_asset(
         self, asset: WebAsset, items: list[WebItem], path: Path, size_bytes: int | None

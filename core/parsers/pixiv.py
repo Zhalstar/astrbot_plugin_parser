@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 import httpx
 from PIL import Image
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..constants import COMMON_HEADER
 from ..downloaders import AiohttpDownloader
@@ -19,6 +20,7 @@ from ..exception import ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     Content,
     GalleryContent,
     ImageContent,
@@ -175,8 +177,8 @@ class PixivAPI:
 
     async def get_comments(
         self, kind: str, level: str, params: dict[str, str | int]
-    ) -> list[Any]:
-        """Read an optional page of Pixiv comments.
+    ) -> tuple[list[Any], bool | None]:
+        """Read a page of Pixiv comments.
 
         Args:
             kind: Pixiv's artwork or novel resource name.
@@ -184,17 +186,21 @@ class PixivAPI:
             params: Page and resource identifiers for that endpoint.
 
         Returns:
-            Raw comment rows, or an empty list if the request fails.
+            Raw comment rows and whether the endpoint has another page.
+
+        Raises:
+            ParseException: The request failed or the response has no comment rows.
         """
         try:
             body = await self._get(f"/ajax/{kind}/comments/{level}?{urlencode(params)}")
-        except (ParseException, RecursionError):
-            return []
-        match body:
-            case {"comments": list(rows)}:
-                return rows
-            case _:
-                return []
+        except RecursionError as exc:
+            raise ParseException("Pixiv returned invalid comment data") from exc
+        if not isinstance(body, dict) or not isinstance(
+            rows := body.get("comments"), list
+        ):
+            raise ParseException("Pixiv did not return comment rows")
+        has_next = body.get("hasNext")
+        return rows, has_next if isinstance(has_next, bool) else None
 
     # ---- 系列 ----
 
@@ -412,17 +418,33 @@ class PixivParser(BaseParser):
 
     async def _fetch_comments(
         self, work_id: str, detail: dict[str, Any], *, novel: bool = False
-    ) -> tuple[list[Comment], int | None]:
-        limit = self.cfg.collection.max_comments
-        if limit <= 0 or detail.get("commentOff") in (1, "1"):
-            return [], None
+    ) -> tuple[list[Comment], int | None, CommentThread | None]:
+        if self.cfg.collection.max_comments <= 0 or detail.get("commentOff") in (
+            1,
+            "1",
+        ):
+            return [], None, None
         total = parse_comment_count(detail.get("commentCount"))
         if total == 0:
-            return [], total
+            return [], total, None
+        comments, _, thread = await self._initial_comments(
+            "novels" if novel else "illusts", work_id
+        )
+        return comments, total, thread
 
-        kind, id_param = ("novels", "novel_id") if novel else ("illusts", "illust_id")
-        rows = await self.api.get_comments(
-            kind, "roots", {id_param: work_id, "offset": 0, "limit": limit}
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one page of Pixiv top-level comments."""
+        offset = 0 if position is None else position
+        if type(offset) is not int or offset < 0:
+            raise ParseException("Invalid Pixiv comment offset")
+        limit = self.cfg.collection.max_comments
+        id_param = "novel_id" if thread.kind == "novels" else "illust_id"
+        rows, has_next = await self.api.get_comments(
+            thread.kind,
+            "roots",
+            {id_param: thread.source_id, "offset": offset, "limit": limit},
         )
         sticker_sources: dict[str, MediaSource] = {}
 
@@ -433,9 +455,12 @@ class PixivParser(BaseParser):
             comment_id = str(row.get("id", ""))
             if not re.fullmatch(r"[0-9]+", comment_id):
                 return comment
-            replies = await self.api.get_comments(
-                kind, "replies", {"comment_id": comment_id, "page": 1}
-            )
+            try:
+                replies, _ = await self.api.get_comments(
+                    thread.kind, "replies", {"comment_id": comment_id, "page": 1}
+                )
+            except ParseException:
+                return comment
             return replace(
                 comment,
                 replies=tuple(
@@ -445,14 +470,22 @@ class PixivParser(BaseParser):
                 ),
             )
 
-        reply_request_limit = limit if self.cfg.collection.fetch_comment_replies else 0
+        reply_request_limit = (
+            limit
+            if position is None and self.cfg.collection.fetch_comment_replies
+            else 0
+        )
         threads = await asyncio.gather(
             *(
                 read_thread(row, index < reply_request_limit)
                 for index, row in enumerate(rows)
             )
         )
-        return [comment for comment in threads if comment is not None], total
+        return Page(
+            tuple(comment for comment in threads if comment is not None),
+            next_position=offset + len(rows) if rows and has_next else None,
+            first_page_only=bool(rows) and has_next is None,
+        )
 
     def _read_comment(
         self, row: object, sticker_sources: dict[str, MediaSource]
@@ -644,7 +677,9 @@ class PixivParser(BaseParser):
         if character_count > 0:
             extra["info"] = f"字数: {character_count}"
 
-        comments, comment_count = await self._fetch_comments(nid, body, novel=True)
+        comments, comment_count, comment_thread = await self._fetch_comments(
+            nid, body, novel=True
+        )
         return Post(
             platform=self.platform,
             author=author,
@@ -658,6 +693,7 @@ class PixivParser(BaseParser):
             extra=extra,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
             like_count=parse_count(body.get("likeCount")),
             favorite_count=parse_count(body.get("bookmarkCount")),
         )
@@ -717,7 +753,7 @@ class PixivParser(BaseParser):
         elif illust_type == 2 and ugoira_meta is None:
             extra["info"] = "动图元数据获取失败，已回退为静态图片"
 
-        comments, comment_count = await self._fetch_comments(pid, body)
+        comments, comment_count, comment_thread = await self._fetch_comments(pid, body)
         return Post(
             platform=self.platform,
             author=author,
@@ -733,6 +769,7 @@ class PixivParser(BaseParser):
             extra=extra,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
             like_count=parse_count(body.get("likeCount")),
             favorite_count=parse_count(body.get("bookmarkCount")),
         )

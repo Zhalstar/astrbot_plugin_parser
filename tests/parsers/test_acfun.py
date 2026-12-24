@@ -207,6 +207,7 @@ async def test_moment_loads_optional_comments(
     if not available:
         assert result.comments == []
         assert result.comment_count is None
+        assert result.comment_thread.state == "retry_first"
         return
     assert result.comment_count == 2
     comment, second = result.comments
@@ -223,6 +224,26 @@ async def test_moment_loads_optional_comments(
         default_suffix=".jpg",
         backup_urls=(),
     )
+
+    thread = result.comment_thread
+    assert thread.state == "more" and thread.next_position == 2
+    http.request.side_effect = [
+        body_response(
+            json.dumps(
+                {
+                    "result": 0,
+                    "totalPage": 2,
+                    "rootComments": [{"commentId": 3, "content": "Last comment"}],
+                }
+            )
+        )
+    ]
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert [(item.source_id, item.text) for item in last.items] == [
+        ("3", "Last comment")
+    ]
+    assert last.next_position is None
+    assert http.request.call_args.kwargs["params"]["page"] == 2
 
 
 @pytest.mark.asyncio

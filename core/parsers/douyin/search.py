@@ -251,14 +251,15 @@ class DouyinSearchClient:
         return []
 
     async def fetch_comments(
-        self, work_id: str, *, referer: str, count: int
+        self, work_id: str, *, referer: str, count: int, cursor: int = 0
     ) -> dict[str, Any]:
-        """Read the first page of comments for a Douyin work.
+        """Read one page of comments for a Douyin work.
 
         Args:
             work_id: The work's numeric ID.
             referer: Canonical web URL for the work.
             count: Number of comments to request.
+            cursor: Platform continuation position, starting at zero.
 
         Returns:
             The platform response, or an empty dict if comments are unavailable.
@@ -277,7 +278,7 @@ class DouyinSearchClient:
             "aid": "6383",
             "channel": "channel_pc_web",
             "aweme_id": work_id,
-            "cursor": "0",
+            "cursor": str(cursor),
             "count": str(count),
             "item_type": "0",
         }

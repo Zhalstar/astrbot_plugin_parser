@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from .content import (
     Content,
@@ -12,6 +12,9 @@ from .content import (
     TextContent,
 )
 from .media import MediaSource
+
+if TYPE_CHECKING:
+    from ..cache import Page
 
 
 @dataclass(slots=True)
@@ -91,6 +94,42 @@ class Comment:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class CommentThread:
+    """Platform resource and continuation state for primary comments."""
+
+    kind: str
+    source_id: str
+    state: Literal["more", "end", "preview_only", "retry_first"]
+    next_position: int | str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.state == "more") != (self.next_position is not None):
+            raise ValueError(
+                "A next comment position is required only in the 'more' state"
+            )
+
+    @classmethod
+    def from_page(
+        cls, kind: str, source_id: str, page: "Page[Comment]"
+    ) -> "CommentThread":
+        """Describe how to continue after a successful initial request.
+
+        Args:
+            kind: The parser's resource type.
+            source_id: The resource identifier used by the parser.
+            page: The initial page, including the platform's continuation.
+
+        Returns:
+            The thread and its initial continuation state.
+        """
+        if page.next_position is not None:
+            return cls(kind, source_id, state="more", next_position=page.next_position)
+        return cls(
+            kind, source_id, state="preview_only" if page.first_page_only else "end"
+        )
+
+
 @dataclass(slots=True, kw_only=True)
 class Post:
     """A post with its metadata and ordered content."""
@@ -105,6 +144,8 @@ class Post:
     """帖子标题"""
     summary: str = ""
     """帖子摘要或简短说明"""
+    cover: ImageContent | None = None
+    """原帖封面"""
     author: Author | None = None
     """作者信息"""
     timestamp: int | None = None
@@ -113,16 +154,12 @@ class Post:
     """最近更新时间的 Unix 时间戳，单位为秒"""
     tags: tuple[str, ...] = ()
     """平台提供的作品标签，按来源顺序排列"""
-    cover: ImageContent | None = None
-    """原帖封面"""
     contents: list[Content] | None = field(default_factory=list, repr=False)
     """按原顺序排列的正文，None 表示尚未加载"""
     duration: int | None = None
     """整帖时长，单位为秒"""
     view_count: int | None = None
     """平台报告的整帖观看量，可对应浏览、阅读或播放量"""
-    comment_count: int | None = None
-    """平台报告的评论总数，缺失时为 None。"""
     like_count: int | None = None
     """平台返回的点赞量"""
     favorite_count: int | None = None
@@ -131,8 +168,12 @@ class Post:
     """平台返回的分享或转发量"""
     approximate_counts: dict[str, str] = field(default_factory=dict)
     """互动量的原始近似值，按 Post 字段名索引"""
+    comment_count: int | None = None
+    """平台报告的评论总数，缺失时为 None。"""
     comments: list[Comment] = field(default_factory=list, repr=False)
     """按原顺序排列的一级评论"""
+    comment_thread: CommentThread | None = None
+    """评论区的续载描述"""
     extra: dict[str, Any] = field(default_factory=dict, repr=False)
     """解析器保留的备用信息"""
 

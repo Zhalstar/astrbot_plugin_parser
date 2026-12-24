@@ -3,9 +3,12 @@
 import re
 from dataclasses import replace
 from typing import ClassVar
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
+from ...cache import Page as CommentPage
+from ...cache import PagePosition
 from ...config import PluginConfig
 from ...constants import ANDROID_HEADER, COMMON_HEADER, IOS_HEADER
 from ...downloaders import CurlCffiDownloader, YtDlpDownloader
@@ -14,6 +17,7 @@ from ...login.qr import QRLogin
 from ...models import (
     Author,
     Comment,
+    CommentThread,
     Content,
     ImageContent,
     MarkdownContent,
@@ -25,6 +29,7 @@ from ...models import (
 )
 from ...utils.comments import comment_media_url, parse_comment_count, parse_comment_id
 from ...utils.cookie import CookieJar
+from ...utils.url import is_trusted_https_url
 from ..base import BaseParser, handle
 from .card import card_info, summarize
 from .common import ARTICLE_BASE_URL, BASE_URL
@@ -157,17 +162,33 @@ class ZhihuParser(BaseParser):
         return post
 
     async def _add_comments(self, post: Post, kind: str, item_id: str) -> None:
+        post.comments, total, post.comment_thread = await self._initial_comments(
+            kind, item_id
+        )
+        if total is not None:
+            post.comment_count = total
+
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> CommentPage[Comment]:
+        """Read one Zhihu comment page from the same resource and endpoint."""
+        endpoint = f"{BASE_URL}/api/v4/comment_v5/{thread.kind}/{thread.source_id}/root_comment"
         limit = self.cfg.collection.max_comments
-        if limit <= 0:
-            return
+        if position is None:
+            url = f"{endpoint}?order_by=score&limit={limit}"
+        elif isinstance(position, str):
+            url = f"{endpoint}?{position}"
+        else:
+            raise ParseException("Invalid Zhihu comment position")
         try:
             page = await self._client.fetch(
-                f"{BASE_URL}/api/v4/comment_v5/{kind}/{item_id}/root_comment?order_by=score&limit={limit}",
+                url,
                 lambda page: isinstance(page.data.get("data"), list),
                 json_endpoint=True,
             )
-        except (ParseException, TimeoutError, RecursionError):
-            return
+        except (TimeoutError, RecursionError) as exc:
+            raise ParseException("Zhihu comments request failed") from exc
+        comments = []
         domains = ("zhimg.com", "zhihu.com")
         for row in page.data["data"]:
             match row:
@@ -205,7 +226,7 @@ class ZhihuParser(BaseParser):
                 if isinstance(tags, list)
                 else ""
             )
-            post.comments.append(
+            comments.append(
                 Comment(
                     source_id=parse_comment_id(row.get("id")),
                     author=str(user.get("name") or ""),
@@ -223,11 +244,33 @@ class ZhihuParser(BaseParser):
                 )
             )
         counts = page.data.get("counts")
-        if (
-            isinstance(counts, dict)
-            and (total := parse_comment_count(counts.get("total_counts"))) is not None
-        ):
-            post.comment_count = total
+        total = (
+            parse_comment_count(counts.get("total_counts"))
+            if isinstance(counts, dict)
+            else None
+        )
+        paging = page.data.get("paging")
+        next_position = None
+        preview_only = False
+        if isinstance(paging, dict) and paging.get("is_end") is not True:
+            candidate = paging.get("next")
+            if (
+                isinstance(candidate, str)
+                and is_trusted_https_url(
+                    candidate, ("www.zhihu.com",), allow_fragment=False
+                )
+                and urlsplit(candidate).hostname == "www.zhihu.com"
+                and urlsplit(candidate).path == urlsplit(endpoint).path
+            ):
+                next_position = urlsplit(candidate).query or None
+                preview_only = next_position is None and bool(page.data["data"])
+            else:
+                preview_only = bool(page.data["data"])
+        elif not isinstance(paging, dict):
+            preview_only = bool(page.data["data"])
+        return CommentPage(
+            tuple(comments), next_position, total, first_page_only=preview_only
+        )
 
     def _build_post(
         self,

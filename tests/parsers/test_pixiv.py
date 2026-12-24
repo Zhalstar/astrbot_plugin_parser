@@ -362,6 +362,25 @@ async def test_parse_attaches_comment_threads(
             case "/ajax/illust/123/pages" if not is_novel:
                 body = [{"urls": {"original": "https://i.pximg.net/page.jpg"}}]
             case path if path == f"/ajax/{kind}/comments/roots":
+                if request.url.params["offset"] == "3":
+                    assert request.url.params[identifier] == "123"
+                    assert request.url.params["limit"] == "2"
+                    return httpx.Response(
+                        200,
+                        json={
+                            "error": False,
+                            "body": {
+                                "comments": [
+                                    {
+                                        "id": "4",
+                                        "comment": "Last comment",
+                                        "hasReplies": True,
+                                    }
+                                ],
+                                "hasNext": False,
+                            },
+                        },
+                    )
                 assert dict(request.url.params) == {
                     identifier: "123",
                     "offset": "0",
@@ -408,6 +427,12 @@ async def test_parse_attaches_comment_threads(
         parser.api._client = client
         result = await parser.parse(*parser.search_url(url))
 
+        continuation = result.comment_thread
+        assert continuation.state == "more" and continuation.next_position == 3
+        last = await parser.get_comment_page(continuation, continuation.next_position)
+
+    assert [comment.text for comment in last.items] == ["Last comment"]
+    assert last.next_position is None
     assert result.comment_count == 10
     assert [comment.author for comment in result.comments] == ["Alice", "Bob", "Carol"]
     stamp, thread, extra = result.comments
@@ -432,7 +457,7 @@ async def test_parse_attaches_comment_threads(
         )
     else:
         assert not thread.replies
-    assert requests.count(f"/ajax/{kind}/comments/roots") == 1
+    assert requests.count(f"/ajax/{kind}/comments/roots") == 2
     assert requests.count(f"/ajax/{kind}/comments/replies") == int(fetch_replies)
 
 

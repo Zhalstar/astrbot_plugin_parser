@@ -95,6 +95,12 @@ async def test_thread_reads_replies_and_nested_comments_from_linked_page(
         ("楼主", "另一条楼中楼"),
     ]
     assert URL(http.get.call_args.args[0]).query["page"] == "2"
+    thread = result.comment_thread
+    assert thread.state == "more" and thread.next_position == 3
+    http.get.side_effect = [response(html='{"data":{"__R":[]}}')]
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert URL(http.get.call_args.args[0]).query["page"] == "3"
+    assert last.items == () and last.next_position is None
 
 
 @pytest.mark.asyncio

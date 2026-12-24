@@ -10,12 +10,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..downloaders import AiohttpDownloader
-from ..exception import ContentUnavailableError
+from ..exception import ContentUnavailableError, ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     Content,
     GalleryContent,
     ImageContent,
@@ -31,6 +33,7 @@ from ..utils.comments import (
     comment_media_url,
     fetch_comment_json,
     parse_comment_count,
+    parse_comment_id,
 )
 from ..utils.counts import parse_count
 from ..utils.url import is_trusted_https_url
@@ -300,36 +303,17 @@ class MiyousheParser(BaseParser):
                 if is_trusted_https_url(avatar, self.MEDIA_DOMAINS)
                 else None,
             )
-        comments = []
         stat = detail.get("stat")
         if not isinstance(stat, dict):
             stat = {}
-        total = parse_comment_count(stat.get("reply_num"))
-        limit = self.cfg.collection.max_comments
-        if limit > 0:
-            response = await fetch_comment_json(
-                self.session,
-                "https://bbs-api.miyoushe.com/post/wapi/getPostReplies",
-                params={"post_id": post_id, "is_hot": "true", "size": str(limit)},
-                headers=headers,
-            )
-            match response:
-                case {"retcode": 0, "data": {"list": list(rows)} as data}:
-                    if (
-                        reported := parse_comment_count(data.get("total_reply_num"))
-                    ) is not None:
-                        total = reported
-                    sticker_sources: dict[str, MediaSource] = {}
-                    comments = [
-                        comment
-                        for row in rows
-                        if (
-                            comment := await self._read_comment(
-                                row, headers, sticker_sources, include_replies=True
-                            )
-                        )
-                        is not None
-                    ]
+        comments, reported_total, comment_thread = await self._initial_comments(
+            searched["game"], post_id
+        )
+        comment_count = (
+            reported_total
+            if reported_total is not None
+            else parse_comment_count(stat.get("reply_num"))
+        )
         return Post(
             platform=self.platform,
             source_id=post_id,
@@ -339,10 +323,59 @@ class MiyousheParser(BaseParser):
             timestamp=post.get("created_at") or None,
             contents=contents,
             comments=comments,
-            comment_count=total,
+            comment_count=comment_count,
+            comment_thread=comment_thread,
             like_count=parse_count(stat.get("like_num")),
             favorite_count=parse_count(stat.get("bookmark_num")),
             share_count=parse_count(stat.get("forward_num")),
+        )
+
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one page of Miyoushe replies using the reported continuation."""
+        url = f"https://www.miyoushe.com/{thread.kind}/article/{thread.source_id}"
+        headers = MOBILE_PAGE_HEADERS | {"Referer": url}
+        params = {
+            "post_id": thread.source_id,
+            "is_hot": "true",
+            "size": str(self.cfg.collection.max_comments),
+        }
+        if position is not None:
+            params["last_id"] = str(position)
+        response = await fetch_comment_json(
+            self.session,
+            "https://bbs-api.miyoushe.com/post/wapi/getPostReplies",
+            params=params,
+            headers=headers,
+        )
+        match response:
+            case {"retcode": 0, "data": {"list": list(rows)} as data}:
+                pass
+            case _:
+                raise ParseException("Miyoushe did not return comment rows")
+        last = data.get("is_last")
+        next_position = None
+        if rows and last in (0, "0"):
+            next_position = parse_comment_id(data.get("last_id"))
+        sticker_sources: dict[str, MediaSource] = {}
+        comments = [
+            comment
+            for row in rows
+            if (
+                comment := await self._read_comment(
+                    row, headers, sticker_sources, include_replies=True
+                )
+            )
+            is not None
+        ]
+        return Page(
+            tuple(comments),
+            next_position=next_position,
+            total=parse_comment_count(data.get("total_reply_num")),
+            first_page_only=bool(rows)
+            and next_position is None
+            and last not in (1, "1"),
         )
 
     async def _read_comment(
@@ -410,6 +443,7 @@ class MiyousheParser(BaseParser):
                 *(body or ((TextContent(text),) if text else ())),
                 *(ImageContent(source) for source in pictures),
             ),
+            source_id=parse_comment_id(reply.get("reply_id")),
             timestamp=parse_comment_count(reply.get("created_at")),
             like_count=parse_comment_count(stat.get("like_num")),
             reply_count=parse_comment_count(stat.get("sub_num")),

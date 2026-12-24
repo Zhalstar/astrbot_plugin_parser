@@ -1,6 +1,7 @@
 """Manage numbered media search replies in chat."""
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -28,9 +29,11 @@ class SearchSelection(SessionFilter):
         self.key = (event.unified_msg_origin, event.get_sender_id())
         self.candidates: dict[int, Post] = {}
         self.message_id: str | int | None = None
+        self._message_event = event
         self.waiter: asyncio.Task | None = None
         self.selected = False
         self.replaced = False
+        self.loading_page = False
         self._session_id = f"parser-search:{uuid4().hex}"
         self._recall = recall
 
@@ -46,6 +49,7 @@ class SearchSelection(SessionFilter):
         if (
             self.replaced
             or self.selected
+            or self.loading_page
             or self.key != (event.unified_msg_origin, event.get_sender_id())
         ):
             return ()
@@ -58,6 +62,25 @@ class SearchSelection(SessionFilter):
         except (KeyError, ValueError):
             return ()
 
+    def page_for(self, event: AstrMessageEvent) -> int | None:
+        """Get the requested page from a search reply.
+
+        Args:
+            event: The incoming chat message.
+
+        Returns:
+            The requested page, or None for a reply outside this search.
+        """
+        if (
+            self.replaced
+            or self.selected
+            or self.loading_page
+            or self.key != (event.unified_msg_origin, event.get_sender_id())
+        ):
+            return None
+        match = re.fullmatch(r"页\s*(\d{1,6})", event.message_str.strip())
+        return (int(match[1]) or None) if match else None
+
     def filter(self, event: AstrMessageEvent) -> str:
         """Match the registration event and eligible numbered replies.
 
@@ -67,7 +90,7 @@ class SearchSelection(SessionFilter):
         Returns:
             The waiter key for a matching event.
         """
-        if event is self.event or self.candidates_for(event):
+        if event is self.event or self.page_for(event) or self.candidates_for(event):
             return self._session_id
         return f"{self._session_id}:unmatched"
 
@@ -75,7 +98,23 @@ class SearchSelection(SessionFilter):
         """Release the stored menu ID and try to recall the message once."""
         if self.message_id is not None:
             message_id, self.message_id = self.message_id, None
-            await self._recall(self.event, message_id)
+            await self._recall(self._message_event, message_id)
+
+    async def replace_menu(self, message_id: str | int | None) -> None:
+        """Record the delivered menu and recall its predecessor.
+
+        Args:
+            message_id: The delivered message ID, if the adapter provides one.
+        """
+        if self.replaced:
+            if message_id is not None:
+                await self._recall(self.event, message_id)
+            return
+
+        previous_id, self.message_id = self.message_id, message_id
+        previous_event, self._message_event = self._message_event, self.event
+        if previous_id is not None:
+            await self._recall(previous_event, previous_id)
 
 
 class SearchSelectionManager:
@@ -104,9 +143,10 @@ class SearchSelectionManager:
         try:
             if previous is not None:
                 previous.replaced = True
+                selection.message_id, previous.message_id = previous.message_id, None
+                selection._message_event = previous._message_event
                 if previous.waiter is not None:
                     previous.waiter.cancel()
-                await previous.recall()
             yield selection
         finally:
             if not selection.selected:
@@ -116,18 +156,32 @@ class SearchSelectionManager:
         self,
         selection: SearchSelection,
         deliver: Callable[[AstrMessageEvent, Post], Awaitable[bool]],
+        *,
+        turn_page: Callable[[AstrMessageEvent, int], Awaitable[None]],
     ) -> None:
         """Accept one valid reply and deliver its choices in order.
 
         Args:
             selection: The search that displayed the candidates.
             deliver: Send the selected result and report whether it succeeded.
+            turn_page: Fetch and display a new page while preserving the selection.
         """
         if selection.replaced:
             return
 
         @session_waiter(timeout=120)
         async def select(controller: SessionController, event: AstrMessageEvent):
+            if page := selection.page_for(event):
+                event.stop_event()
+                controller.keep(120, reset_timeout=True)
+                selection.loading_page = True
+                try:
+                    await turn_page(event, page)
+                finally:
+                    selection.loading_page = False
+                    if not selection.replaced and not controller.future.done():
+                        controller.keep(120, reset_timeout=True)
+                return
             candidates = selection.candidates_for(event)
             if not candidates:
                 return

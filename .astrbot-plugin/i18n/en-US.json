@@ -36,6 +36,11 @@
       "quote": "Quoted post",
       "embed": "Embedded work",
       "comments": "Comments",
+      "loadingComments": "Loading comments…",
+      "commentsFailed": "Could not load comments",
+      "commentsFinished": "All comments loaded",
+      "commentPreviewOnly": "Only the first page of comments is available",
+      "noComments": "No comments",
       "postViews": "Views",
       "postLikes": "likes",
       "postFavorites": "saves",
@@ -104,6 +109,7 @@
       "searchAction": "Search",
       "searching": "Searching…",
       "noSearchResults": "No results found",
+      "searchFinished": "No more results",
       "searchPlays": "plays",
       "searchFailed": "Search failed. Try again shortly."
     }

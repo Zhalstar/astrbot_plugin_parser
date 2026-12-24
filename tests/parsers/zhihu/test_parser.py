@@ -14,6 +14,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     ImageContent,
     MarkdownContent,
     MediaSource,
+    Post,
     PostReferenceContent,
     TextContent,
     VideoContent,
@@ -375,3 +376,57 @@ async def test_pin_keeps_directly_quoted_content_in_its_own_post(
     ]
     assert not list(original.iter_referenced_posts())
     zhihu_get.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_host", ["www.zhihu.com", "invalid.example"])
+async def test_zhihu_only_follows_comment_paging_for_the_same_resource(
+    make_parser, zhihu_get, next_host
+):
+    parser = make_parser(ZhihuParser)
+    parser.cfg.collection.max_comments = 1
+    post = Post(parser.platform)
+    path = "/api/v4/comment_v5/answers/123/root_comment"
+    endpoint = f"https://www.zhihu.com{path}"
+    query = "offset=opaque%2Fvalue&limit=1"
+    zhihu_get.side_effect = [
+        SimpleNamespace(
+            status_code=200,
+            url=endpoint,
+            text=json.dumps(
+                {
+                    "data": [
+                        {"id": "1", "author": {"name": "Ada"}, "content": "First"}
+                    ],
+                    "paging": {
+                        "next": f"https://{next_host}{path}?{query}",
+                        "is_end": False,
+                    },
+                }
+            ),
+        ),
+        SimpleNamespace(
+            status_code=200,
+            url=f"{endpoint}?{query}",
+            text=json.dumps(
+                {
+                    "data": [{"id": "2", "author": {"name": "Bob"}, "content": "Last"}],
+                    "paging": {"is_end": True},
+                }
+            ),
+        ),
+    ]
+
+    await parser._add_comments(post, "answers", "123")
+
+    assert [comment.text for comment in post.comments] == ["First"]
+    thread = post.comment_thread
+    if next_host != "www.zhihu.com":
+        assert thread.state == "preview_only"
+        zhihu_get.assert_awaited_once()
+        return
+    assert thread.state == "more" and thread.next_position == query
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert zhihu_get.call_args.args[0] == f"{endpoint}?{query}"
+    assert [comment.text for comment in last.items] == ["Last"]
+    assert last.next_position is None

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from astrbot.core.config.astrbot_config import AstrBotConfig
+from data.plugins.astrbot_plugin_parser.core.cache import Page
 from data.plugins.astrbot_plugin_parser.core.config import (
     ConfigNode,
     ParserConfig,
@@ -15,6 +16,8 @@ from data.plugins.astrbot_plugin_parser.core.config import (
 from data.plugins.astrbot_plugin_parser.core.exception import UnsupportedLinkError
 from data.plugins.astrbot_plugin_parser.core.models import (
     Author,
+    Comment,
+    CommentThread,
     LoginEvent,
     LoginStatus,
     Platform,
@@ -25,6 +28,36 @@ from data.plugins.astrbot_plugin_parser.core.models.login import LoginCredential
 from data.plugins.astrbot_plugin_parser.core.parsers import BaseParser
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
 from data.plugins.astrbot_plugin_parser.core.utils import debounce
+
+
+@pytest.mark.asyncio
+async def test_comment_page_cache_respects_request_size(
+    make_parser_config, monkeypatch
+):
+    config = make_parser_config("csdn")
+    config.collection.max_comments = 1
+    thread = CommentThread("article", "123", state="more", next_position=2)
+    service = ParserService(config)
+
+    async def fetch(_thread, position):
+        return Page(
+            (
+                Comment(
+                    "Reader", source_id=str(position * config.collection.max_comments)
+                ),
+            )
+        )
+
+    parser = SimpleNamespace(get_comment_page=fetch)
+    monkeypatch.setattr(service, "get_parser", lambda _: parser)
+    try:
+        first = await service.get_comment_page("csdn", thread, 2)
+        config.collection.max_comments = 3
+        later = await service.get_comment_page("csdn", thread, 2)
+    finally:
+        await service.terminate()
+
+    assert [first.items[0].source_id, later.items[0].source_id] == ["2", "6"]
 
 
 @pytest.mark.asyncio
@@ -113,7 +146,9 @@ async def test_link_debounce_only_records_success(
         raise failure()
 
     parse = AsyncMock(side_effect=fail_parse)
-    service._parser_map["example"] = Mock(parse=parse)
+    service._parser_map["example"] = Mock(
+        spec=BaseParser, platform=result.platform, parse=parse
+    )
     url = "https://example.com/post"
     first = asyncio.create_task(service.parse_message(url, "session"))
     await started.wait()
@@ -128,7 +163,8 @@ async def test_link_debounce_only_records_success(
 
     parse.side_effect = None
     parse.return_value = result
-    assert await service.parse_message(url, "session") is result
+    post = await service.parse_message(url, "session")
+    assert post is not None and post.title == result.title
     assert await service.parse_message(url, "session") is None
     assert parse.await_count == 2
     assert await service.parse_message("https://example.com/alias", "session") is None
@@ -366,7 +402,7 @@ async def test_search_fallback_returns_first_nonempty_platform_results(
 
 
 @pytest.mark.asyncio
-async def test_search_preserves_every_candidate_returned_by_parser(make_parser_config):
+async def test_search_caches_full_pages_and_retries_empty_results(make_parser_config):
     results = [
         Post(
             Platform("bilibili", "Bilibili"),
@@ -381,13 +417,49 @@ async def test_search_preserves_every_candidate_returned_by_parser(make_parser_c
         spec=BaseParser,
         platform=Platform("bilibili", "Bilibili"),
         supports_search=True,
-        search=AsyncMock(return_value=results),
+        search=AsyncMock(side_effect=[[], results, results[1:]]),
     )
     service = ParserService(make_parser_config("bilibili"))
     service._parsers["bilibili"] = parser
 
-    assert await service.search("bilibili", "keyword", count=2) == results
-    parser.search.assert_awaited_once_with("keyword", page=1, count=2)
+    assert await service.search("bilibili", "keyword", count=2) == []
+    page = await service.search("bilibili", "keyword", count=2)
+    assert page == results
+    page[0].title = "Changed"
+    assert await service.search("bilibili", "keyword", page=2, count=2) == results[1:]
+    assert await service.search_with_fallback("keyword", count=2) == results
+    assert parser.search.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_cookie_replacement_invalidates_search_and_post_cache(make_parser_config):
+    config = make_parser_config("example", cookies="token=first")
+    service = ParserService(config)
+    platform = Platform("example", "Example")
+    url = "https://example.com/post"
+
+    def post():
+        return Post(platform, title=config.get_cookies("example"))
+
+    parser = Mock(
+        spec=BaseParser,
+        platform=platform,
+        supports_search=True,
+        parse=AsyncMock(side_effect=lambda *args: post()),
+        search=AsyncMock(side_effect=lambda *args, **kwargs: [post()]),
+    )
+    service._key_patterns = [("example", re.compile(r"https://example\.com/post"))]
+    service._parser_map["example"] = parser
+    service._parsers["example"] = parser
+
+    for cookies in ("token=first", "token=second", "token=first"):
+        if config.get_cookies("example") != cookies:
+            assert service.set_platform_cookies("example", cookies)
+        assert (await service.parse_url(url)).title == cookies
+        assert (await service.search("example", "query"))[0].title == cookies
+
+    assert parser.parse.await_count == 3
+    assert parser.search.await_count == 3
 
 
 @pytest.mark.asyncio

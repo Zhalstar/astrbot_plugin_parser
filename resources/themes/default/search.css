@@ -11,6 +11,30 @@ body { margin: 0; }
     padding: var(--margin); gap: 10px;
     font-size: 16px; background: #eef3f6;
 }
+.search-header {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; gap: 16px;
+    min-width: 0; color: #294b61; font-size: 20px;
+}
+.search-astrbot-logo {
+    display: block; flex: none; width: 52px; height: 52px;
+    padding: 8px; border: 1px solid #d5e0e8; border-radius: 50%;
+    background: #fff; object-fit: contain;
+}
+.search-field {
+    display: flex; align-items: center; gap: 12px;
+    flex: 0 1 380px; min-width: 0;
+    height: 50px; padding: 0 14px; border: 1px solid #d5e0e8; border-radius: 12px;
+    background: #fff; color: #152b3a;
+}
+.search-keyword {
+    flex: 1; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.search-icon { display: block; flex: none; color: #536a7a; }
+.search-instructions { flex: none; white-space: nowrap; }
+.search-platform { flex: none; margin-left: auto; white-space: nowrap; }
+.search-platform img { display: block; width: auto; max-width: 152px; height: 36px; object-fit: contain; }
 .card {
     width: var(--card-width); height: var(--card-height);
     border-radius: 10px; overflow: hidden; background: #fff;

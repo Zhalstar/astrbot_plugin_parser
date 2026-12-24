@@ -162,60 +162,107 @@ class ParserPlugin(Star):
             results = results[:count]
             if not results:
                 yield event.plain_result("搜索失败或没有找到相关内容")
-                return
-
-            selection.candidates = dict(enumerate(results, 1))
-            try:
-                sources = list(
-                    dict.fromkeys(
-                        source
-                        for result in results
-                        for source in (
-                            result.cover.source if result.cover else None,
-                            result.author.avatar
-                            if result.author and result.author.name
-                            else None,
-                        )
-                        if source is not None
-                    )
-                )
-                async with aclosing(
-                    self.service.load_media(
-                        sources=sources, timeout=self.cfg.network.common_timeout
-                    )
-                ) as updates:
-                    thumbnails = {
-                        update.source: update.path
-                        async for update in updates
-                        if update.path is not None
-                    }
-                if selection.replaced:
-                    return
-                image = await self.search_renderer.render(
-                    selection.candidates,
-                    thumbnails=thumbnails,
-                )
-                if selection.replaced:
-                    return
-                selection.message_id = await self.sender.send_search_candidates(
-                    event, image
-                )
-            except Exception:
-                logger.exception("Failed to display parser search candidates")
-                if selection.replaced:
-                    return
-                yield event.plain_result(
-                    self.search_renderer.render_text(selection.candidates)
-                )
-            if selection.replaced:
-                # Sending may have returned the ID after a replacement tried to recall it.
                 await selection.recall()
                 return
+
+            platform_name = platform_name or results[0].platform.name
+            displayed_page = 1
+
+            async def turn_page(reply: AstrMessageEvent, page: int) -> None:
+                nonlocal displayed_page
+                if displayed_page == page:
+                    return
+                try:
+                    next_results = await self.service.search(
+                        platform_name, search_term, page=page, count=count
+                    )
+                except Exception:
+                    logger.exception("Failed to load parser search page %s", page)
+                    if not selection.replaced:
+                        await reply.send(
+                            reply.plain_result("这一页加载失败，可以再试一次")
+                        )
+                    return
+                if selection.replaced:
+                    return
+                if not next_results:
+                    await reply.send(reply.plain_result(f"第 {page} 页没有搜索结果"))
+                    return
+                fallback = await self._show_search_page(
+                    selection, reply, next_results[:count], page, keyword=search_term
+                )
+                if not selection.replaced:
+                    displayed_page = page
+                    if fallback is not None:
+                        await reply.send(reply.plain_result(fallback))
+                        await selection.recall()
+
+            fallback = await self._show_search_page(
+                selection, event, results, 1, keyword=search_term
+            )
+            if selection.replaced:
+                return
+            if fallback is not None:
+                yield event.plain_result(fallback)
+                await selection.recall()
             await self.search_selections.wait(
                 selection,
                 partial(self._deliver_search_result, selection),
+                turn_page=turn_page,
             )
             event.stop_event()
+
+    async def _show_search_page(
+        self,
+        selection: SearchSelection,
+        event: AstrMessageEvent,
+        results: list[Post],
+        page: int,
+        *,
+        keyword: str,
+    ) -> str | None:
+        candidates = dict(enumerate(results, 1))
+        try:
+            sources = list(
+                dict.fromkeys(
+                    source
+                    for result in results
+                    for source in (
+                        result.cover.source if result.cover else None,
+                        result.author.avatar
+                        if result.author and result.author.name
+                        else None,
+                    )
+                    if source is not None
+                )
+            )
+            async with aclosing(
+                self.service.load_media(
+                    sources=sources, timeout=self.cfg.network.common_timeout
+                )
+            ) as updates:
+                thumbnails = {
+                    update.source: update.path
+                    async for update in updates
+                    if update.path is not None
+                }
+            if selection.replaced:
+                return None
+            image = await self.search_renderer.render(
+                candidates, thumbnails=thumbnails, keyword=keyword
+            )
+            if selection.replaced:
+                return None
+            message_id = await self.sender.send_search_candidates(event, image)
+        except Exception:
+            logger.exception("Failed to display parser search candidates")
+            if selection.replaced:
+                return None
+            selection.candidates = candidates
+            return self.search_renderer.render_text(candidates, page=page)
+        await selection.replace_menu(message_id)
+        selection.candidates = candidates
+        return None
 
     async def _deliver_search_result(
         self, selection: SearchSelection, event: AstrMessageEvent, candidate: Post
@@ -411,8 +458,8 @@ class ParserPlugin(Star):
             return None
         for keyword in search_title_keywords(card.title):
             try:
-                results = await parser.search(
-                    keyword, count=self.cfg.collection.search_count
+                results = await self.service.search(
+                    card.platform, keyword, count=self.cfg.collection.search_count
                 )
             except Exception as exc:
                 logger.warning(

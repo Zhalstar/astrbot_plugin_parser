@@ -243,7 +243,15 @@ async def test_post_preview_survives_optional_comment_request(
     another = {**reply, "reply": {"struct_content": '[{"insert":"Another reply"}]'}}
     comment_response = body_response(
         json.dumps(
-            {"retcode": 0, "data": {"list": [reply, another], "total_reply_num": 2}}
+            {
+                "retcode": 0,
+                "data": {
+                    "list": [reply, another],
+                    "total_reply_num": 2,
+                    "is_last": False,
+                    "last_id": "19",
+                },
+            }
         )
     )
     comment_response.status = status
@@ -258,6 +266,17 @@ async def test_post_preview_survives_optional_comment_request(
     )
     assert result.comment_count == (2 if status == 200 else None)
     assert http.request.call_args.kwargs["params"]["size"] == "1"
+    thread = result.comment_thread
+    if status != 200:
+        assert thread.state == "retry_first"
+        return
+    assert thread.state == "more" and thread.next_position == "19"
+    http.request.side_effect = [
+        body_response('{"retcode":0,"data":{"list":[],"is_last":true}}')
+    ]
+    last = await parser.get_comment_page(thread, thread.next_position)
+    assert http.request.call_args.kwargs["params"]["last_id"] == "19"
+    assert last.items == () and last.next_position is None
 
 
 @pytest.mark.asyncio

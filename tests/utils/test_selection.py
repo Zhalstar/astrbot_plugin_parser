@@ -58,4 +58,7 @@ async def test_new_search_selection_replaces_previous_sender_selection():
         async with manager.open(make_event("找片 second")) as second:
             assert first.replaced
             assert not second.replaced
+            recall.assert_not_awaited()
+            await second.replace_menu("message-2")
             recall.assert_awaited_once_with(first_request, "message-1")
+            assert second.message_id == "message-2"

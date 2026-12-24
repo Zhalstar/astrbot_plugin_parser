@@ -52,6 +52,18 @@ class MediaSource:
     def __await__(self) -> Generator[Any, None, Path]:
         return self.get_path().__await__()
 
+    def __deepcopy__(self, memo: dict[int, object]) -> "MediaSource":
+        """Preserve the shared loader and its download state in result snapshots.
+
+        Args:
+            memo: Objects already visited by the copy operation.
+
+        Returns:
+            The same runtime media source.
+        """
+        memo[id(self)] = self
+        return self
+
     @staticmethod
     def from_path(path: Path, *, filename: str = "") -> "MediaSource":
         """Create a media source for an existing local file.

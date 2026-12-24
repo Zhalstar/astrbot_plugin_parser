@@ -12,6 +12,7 @@ from aiohttp import ClientError
 from bs4 import BeautifulSoup, Tag
 from yarl import URL
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..constants import COMMON_HEADER
 from ..downloaders import AiohttpDownloader
@@ -19,12 +20,13 @@ from ..exception import ContentUnavailableError, LoginRequiredError, ParseExcept
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     ImageContent,
     MediaSource,
     Post,
     TextContent,
 )
-from ..utils.comments import comment_media_url, parse_comment_count
+from ..utils.comments import comment_media_url, parse_comment_count, parse_comment_id
 from ..utils.cookie import CookieJar
 from .base import BaseParser, Platform, handle
 
@@ -277,15 +279,12 @@ class NGAParser(BaseParser):
         if text:
             contents.insert(0, TextContent(text))
 
-        comments = []
-        comment_count = None
-        if self.cfg.collection.max_comments > 0:
-            page = URL(searched.string).query.get("page", "1")
-            if not re.fullmatch(r"[1-9][0-9]*", page):
-                page = "1"
-            comments, comment_count = await self._comments(
-                URL(url).update_query(page=page, __output=8)
-            )
+        page = URL(searched.string).query.get("page", "1")
+        if not re.fullmatch(r"[1-9][0-9]*", page):
+            page = "1"
+        comments, comment_count, comment_thread = await self._initial_comments(
+            "thread", str(URL(url).update_query(page=page))
+        )
         return Post(
             platform=self.platform,
             source_id=tid,
@@ -296,13 +295,23 @@ class NGAParser(BaseParser):
             timestamp=timestamp,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
         )
 
-    async def _comments(self, url: URL) -> tuple[list[Comment], int | None]:
-        try:
-            data = await self._fetch_data(url)
-        except ParseException:
-            return [], None
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read a full page of replies, starting at the linked page."""
+        url = URL(thread.source_id)
+        page = parse_comment_count(
+            url.query.get("page") if position is None else position
+        )
+        if not page:
+            raise ParseException("Invalid NGA comment page")
+        data = await self._fetch_data(url.update_query(page=page, __output=8))
+        raw_rows = data.get("__R")
+        if not isinstance(raw_rows, (dict, list)):
+            raise ParseException("NGA did not return comment rows")
 
         users = data.get("__U")
         users = users if isinstance(users, dict) else {}
@@ -314,7 +323,8 @@ class NGAParser(BaseParser):
         )
         comments = []
         avatars: dict[str, MediaSource] = {}
-        for row in self._rows(data.get("__R")):
+        rows = self._rows(raw_rows)
+        for row in rows:
             replies = []
             for child in self._rows(row.get("comment")):
                 if reply := self._comment(child, users, avatars):
@@ -323,7 +333,12 @@ class NGAParser(BaseParser):
                 comments.extend(replies)
             elif comment := self._comment(row, users, avatars, replies=tuple(replies)):
                 comments.append(comment)
-        return comments, count
+        has_replies = any(str(row.get("lou")) != "0" for row in rows)
+        return Page(
+            tuple(comments),
+            next_position=page + 1 if has_replies else None,
+            total=count,
+        )
 
     def _comment(
         self,
@@ -365,6 +380,7 @@ class NGAParser(BaseParser):
                 *((TextContent(text),) if text else ()),
                 *(ImageContent(source) for source in pictures),
             ),
+            source_id=parse_comment_id(row.get("pid")),
             timestamp=parse_comment_count(row.get("postdatetimestamp")),
             like_count=parse_comment_count(row.get("score")),
             avatar=avatar,

@@ -1,7 +1,6 @@
 """Parse Xiaoheihe posts and game pages."""
 
 import re
-from contextlib import suppress
 from functools import partial
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
@@ -10,6 +9,7 @@ from urllib.parse import urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
 
+from ...cache import Page, PagePosition
 from ...config import PluginConfig
 from ...constants import COMMON_HEADER
 from ...downloaders import AiohttpDownloader, YtDlpDownloader
@@ -23,6 +23,7 @@ from ...exception import (
 from ...models import (
     Author,
     Comment,
+    CommentThread,
     Content,
     ImageContent,
     LivePhotoContent,
@@ -32,7 +33,7 @@ from ...models import (
     TextContent,
     VideoContent,
 )
-from ...utils.comments import comment_media_url, parse_comment_count
+from ...utils.comments import comment_media_url, parse_comment_count, parse_comment_id
 from ...utils.counts import parse_rating_value
 from ...utils.url import is_trusted_https_url
 from ..base import BaseParser, handle
@@ -171,26 +172,14 @@ class XiaoheiheParser(BaseParser):
         if video_content is not None:
             body_contents.append(video_content)
 
-        comments = []
-        comment_count = parse_comment_count(link.get("comment_num"))
-        limit = self.cfg.collection.max_comments
-        if limit > 0:
-            with suppress(ParseException, ClientError, TimeoutError, RecursionError):
-                payload = await self._fetch_post_comments(
-                    str(link.get("linkid") or link_id), limit
-                )
-                match payload:
-                    case {"comment": {"comments": list(rows)}}:
-                        for group in rows:
-                            match group:
-                                case {"comment": [root, *replies]}:
-                                    comment = self._read_comment(root, replies)
-                                    if comment is not None:
-                                        comments.append(comment)
-                match payload:
-                    case {"link": {"stats": {"comment_num": total}}}:
-                        if (reported := parse_comment_count(total)) is not None:
-                            comment_count = reported
+        comments, reported_total, comment_thread = await self._initial_comments(
+            "post", str(link.get("linkid") or link_id)
+        )
+        comment_count = (
+            reported_total
+            if reported_total is not None
+            else parse_comment_count(link.get("comment_num"))
+        )
         return Post(
             platform=self.platform,
             title=title or "",
@@ -199,6 +188,7 @@ class XiaoheiheParser(BaseParser):
             contents=body_contents,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
             extra={
                 "body_image_urls": image_urls,
                 "source_kind": source_kind,
@@ -207,25 +197,52 @@ class XiaoheiheParser(BaseParser):
             },
         )
 
-    async def _fetch_post_comments(self, link_id: str, limit: int) -> dict[str, Any]:
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one Xiaoheihe comment page with its inline replies."""
+        page = 1 if position is None else position
+        if type(page) is not int or page < 1:
+            raise ParseException("Invalid Xiaoheihe comment page")
+
+        limit = self.cfg.collection.max_comments
         path = "/bbs/app/link/tree/v2"
-        payload = await self._request_post_api(
-            path,
-            params={
-                **guest_query(path, link_id),
-                "page": 1,
-                "limit": min(limit, 30),
-                "is_first": 1,
-                "owner_only": 0,
-                "hide_cy": 0,
-                "x_client_type": "mobile",
-                "channel": "heybox",
-                "time_zone": "Asia/Shanghai",
-            },
-            headers={**self.headers, "referer": "https://api.maxjia.com/"},
+        try:
+            payload = await self._request_post_api(
+                path,
+                params={
+                    **guest_query(path, thread.source_id),
+                    "page": page,
+                    "limit": min(limit, 30),
+                    "is_first": int(page == 1),
+                    "owner_only": 0,
+                    "hide_cy": 0,
+                    "x_client_type": "mobile",
+                    "channel": "heybox",
+                    "time_zone": "Asia/Shanghai",
+                },
+                headers={**self.headers, "referer": "https://api.maxjia.com/"},
+            )
+        except (ClientError, TimeoutError, RecursionError) as exc:
+            raise ParseException("Xiaoheihe comments request failed") from exc
+        match payload.get("result"):
+            case {"comment": {"comments": list(rows)}} as result:
+                pass
+            case _:
+                raise ParseException("Xiaoheihe did not return comment rows")
+        comments = []
+        for group in rows:
+            match group:
+                case {"comment": [root, *replies]}:
+                    if (comment := self._read_comment(root, replies)) is not None:
+                        comments.append(comment)
+        total = None
+        match result:
+            case {"link": {"stats": {"comment_num": count}}}:
+                total = parse_comment_count(count)
+        return Page(
+            tuple(comments), next_position=page + 1 if rows else None, total=total
         )
-        result = payload.get("result")
-        return result if isinstance(result, dict) else {}
 
     def _read_comment(self, row: object, replies: list | None = None) -> Comment | None:
         match row:
@@ -265,6 +282,7 @@ class XiaoheiheParser(BaseParser):
             avatar=self.post_images.download(avatar, default_suffix=".jpg")
             if avatar
             else None,
+            source_id=parse_comment_id(row.get("commentid")),
             timestamp=parse_comment_count(row.get("create_at")),
             like_count=parse_comment_count(row.get("up")),
             reply_count=parse_comment_count(row.get("child_num")),

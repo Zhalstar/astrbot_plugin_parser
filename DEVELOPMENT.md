@@ -68,6 +68,8 @@ flowchart TB
 
 解析器把平台响应转为 `Post`，并在媒体组件中保存 `MediaSource`。服务层负责媒体加载的并发和大小限制，由 `MediaSource` 获取本地文件或执行加载回调。服务层还调度平台的扫码和凭据校验流程，部分平台复用 `core/login/` 的通用扫码能力。配置也供解析器、发送器和渲染器读取。 [服务层](core/service.py) · [媒体来源](core/models/media.py) · [扫码登录](core/login/qr.py)
 
+服务层缓存近期帖子和搜索页。帖子按解析路由、原始输入和评论采集配置区分，保留分集和查询参数造成的差异。搜索页按平台、查询词、页码和请求条数区分，保留平台返回的整批候选。缓存按平台配置的凭据隔离，保存新凭据或切换平台启用状态时清理该平台的条目。旧搜索接口的空列表可能来自上游错误，因此服务层只缓存非空结果。 [缓存](core/cache.py) · [服务层](core/service.py)
+
 WebUI 的解析任务用 `WebItem` 保存有序的展示条目，用 `WebAsset` 保存按 `MediaSource` 共享的文件状态。结果响应按条目顺序生成 `media` 表，正文和封面等位置通过索引引用该表。预览按条目的展示类型发布，下载按索引找到对应资源。 [WebUI 控制器](core/web_controller.py)
 
 ## 插件文件结构
@@ -79,6 +81,7 @@ astrbot_plugin_parser/
 ├── contract/media-parser/          # 供调用插件引用的接口类型
 ├── core/
 │   ├── config.py                   # 配置模型和平台配置容器
+│   ├── cache.py                    # 帖子、搜索页和评论页的内存缓存
 │   ├── service.py                  # 解析器注册、路由、登录和媒体加载
 │   ├── public_api.py               # 跨插件 API 实现和公开结果序列化
 │   ├── web_controller.py           # WebUI API 和解析任务
@@ -133,7 +136,7 @@ astrbot_plugin_parser/
 
 在解析器中实现 `async def search(self, keyword, *, page=1, count=10)`，将平台响应转换为 `list[Post]`。页码从 1 开始，`count` 表示请求目标数量。支持页大小的接口将数量约束下推到请求，固定页大小的接口保留整页，游标搜索按实际响应边界分页。解析器和服务层保留所请求批次里的全部有效候选。未加载的正文使用 `contents=None`，时长以秒为单位。封面填入 `Post.cover`，使用解析器下载器构造的 `MediaSource`，沿用平台请求头并按需加载。平台接口示例见 [B 站搜索](core/parsers/bilibili/api.py) 和 [抖音搜索](core/parsers/douyin/search.py)。
 
-聊天命令、分享卡片搜索兜底、LLM 工具和 WebUI 从 `collection.search_count` 读取请求目标。聊天和 WebUI 生成候选卡时只展示来源顺序中的前 `collection.search_count` 条，并只为展示的候选创建可选条目和加载封面。跨插件调用由调用方传入 `limit`。
+聊天命令、分享卡片搜索兜底、LLM 工具和 WebUI 从 `collection.search_count` 读取请求目标。聊天候选卡每页最多展示该数量，回复 `页2` 等可请求同一平台的其他页。WebUI 按来源顺序追加完整原生页，候选封面仍按需加载。跨插件调用由调用方传入 `limit`。
 
 搜索无需新增平台级全局开关。仅启用并实现搜索接口的平台会被列出；平台专属的 Cookie 或结果数量设置按需放入对应解析器配置。新增搜索逻辑时，在 `tests/parsers/` 添加离线响应归一化、解析器委托和失败响应用例，并更新 README 与变更日志。
 
@@ -352,6 +355,8 @@ async with self.session.get(url, headers=headers) as response:
 - 解析阶段保留获取到的完整正文和媒体。来源选择和访问限制属于解析流程，下载限制在加载媒体时执行。聊天中的媒体数量、正文截取、封面显示、附加链接展示和发送格式由发送阶段决定。
 - `collection.max_comments` 控制一级评论的请求数量。支持指定条数的平台应将它传入请求，其他平台读取首批结果。设为 `0` 时跳过单独的评论请求。解析器保留正文响应附带的评论，以及评论接口实际返回的评论和楼中楼。
 - `collection.fetch_comment_replies` 控制是否发起专门补取楼中楼的后续请求。开关关闭时仍保留已经随正文或评论返回的楼中楼。
+- 聊天和 WebUI 共用首批评论采集。聊天发送时截取一级评论，WebUI 首屏按配置显示，滚动到评论区底部时先展开本批剩余评论，再请求下一页。实现了 `get_comment_page()` 的解析器可在首批结果中附带续页位置，由 WebUI 通过所属解析任务加载后续评论，按来源评论 ID 去重。
+- `CommentThread.state` 描述首批采集后的状态。只有 `more` 携带续页位置，`end` 表示已到末页，`preview_only` 表示当前只提供预览，`retry_first` 表示首批请求失败、可重试。
 
 - 用 `MarkdownContent` 保存包含引用、代码或表格的连续正文，按原文顺序与图片和视频混排。卡片和 Web 预览共用 Markdown 渲染，公式显示 LaTeX 源码。卡片按 Markdown 块分页。聊天和公开服务直接返回 Markdown 源文。 [文章解析](core/utils/article.py) · [Markdown 渲染](core/utils/markdown.py)
 

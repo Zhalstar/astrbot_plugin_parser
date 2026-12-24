@@ -12,12 +12,14 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 from yarl import URL
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..downloaders import AiohttpDownloader
-from ..exception import ContentUnavailableError
+from ..exception import ContentUnavailableError, ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     ImageContent,
     MediaSource,
     Platform,
@@ -31,6 +33,7 @@ from ..utils.comments import (
     comment_media_url,
     fetch_comment_json,
     parse_comment_count,
+    parse_comment_id,
 )
 from ..utils.url import is_trusted_https_url
 from ..utils.webpage import MOBILE_PAGE_HEADERS, fetch_public_page, read_page_body
@@ -213,7 +216,9 @@ class ToutiaoParser(BaseParser):
             or (((base.get("user") or {}).get("info") or {}).get("name"))
         )
         created = str(article.get("publishTime") or base.get("createTime") or "")
-        comments, comment_count = await self._fetch_comments(kind, content_id)
+        comments, comment_count, comment_thread = await self._initial_comments(
+            kind, content_id
+        )
         return Post(
             platform=self.platform,
             url=url,
@@ -225,14 +230,16 @@ class ToutiaoParser(BaseParser):
             contents=contents,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
         )
 
-    async def _fetch_comments(
-        self, kind: str, content_id: str
-    ) -> tuple[list[Comment], int | None]:
-        limit = self.cfg.collection.max_comments
-        if limit <= 0:
-            return [], None
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one Toutiao comment page by offset."""
+        offset = 0 if position is None else position
+        if type(offset) is not int or offset < 0:
+            raise ParseException("Invalid Toutiao comment offset")
 
         payload = await fetch_comment_json(
             self.session,
@@ -240,57 +247,61 @@ class ToutiaoParser(BaseParser):
             params={
                 "aid": 24,
                 "app_name": "toutiao_web",
-                "group_id": content_id,
-                "item_id": content_id,
-                "offset": 0,
-                "count": limit,
+                "group_id": thread.source_id,
+                "item_id": thread.source_id,
+                "offset": offset,
+                "count": self.cfg.collection.max_comments,
             },
             headers={
                 **MOBILE_PAGE_HEADERS,
                 "Accept": "application/json",
-                "Referer": f"https://www.toutiao.com/{kind}/{content_id}/",
+                "Referer": f"https://www.toutiao.com/{thread.kind}/{thread.source_id}/",
             },
         )
-        if payload.get("err_no") != 0:
-            return [], None
+        rows = payload.get("data")
+        if payload.get("err_no") != 0 or not isinstance(rows, list):
+            raise ParseException("Toutiao did not return comment rows")
 
         comments = []
         sticker_sources: dict[str, MediaSource] = {}
-        rows = payload.get("data")
-        if isinstance(rows, list):
-            for entry in rows:
-                match entry:
-                    case {"comment": {"text": str(text)} as row} if (
-                        text := text.strip()
-                    ):
-                        author = row.get("user_name")
-                        avatar_url = comment_media_url(
-                            row.get("user_profile_image_url"), self.COMMENT_AVATAR_HOSTS
+        for entry in rows:
+            match entry:
+                case {"comment": {"text": str(text)} as row} if text := text.strip():
+                    author = row.get("user_name")
+                    avatar_url = comment_media_url(
+                        row.get("user_profile_image_url"), self.COMMENT_AVATAR_HOSTS
+                    )
+                    body = ()
+                    if tokens := set(self.COMMENT_STICKER_PATTERN.findall(text)):
+                        body = catalog_comment_body(
+                            text,
+                            tokens,
+                            await self._get_comment_sticker_urls(),
+                            self.comment_downloader,
+                            sticker_sources,
                         )
-                        body = ()
-                        if tokens := set(self.COMMENT_STICKER_PATTERN.findall(text)):
-                            body = catalog_comment_body(
-                                text,
-                                tokens,
-                                await self._get_comment_sticker_urls(),
-                                self.comment_downloader,
-                                sticker_sources,
+                    comments.append(
+                        Comment(
+                            author=author if isinstance(author, str) else "",
+                            contents=body or (TextContent(text),),
+                            source_id=parse_comment_id(row.get("id")),
+                            timestamp=parse_comment_count(row.get("create_time")),
+                            like_count=parse_comment_count(row.get("digg_count")),
+                            avatar=self.comment_downloader.download(
+                                avatar_url, default_suffix=".jpg"
                             )
-                        comments.append(
-                            Comment(
-                                author=author if isinstance(author, str) else "",
-                                contents=body or (TextContent(text),),
-                                timestamp=parse_comment_count(row.get("create_time")),
-                                like_count=parse_comment_count(row.get("digg_count")),
-                                avatar=self.comment_downloader.download(
-                                    avatar_url, default_suffix=".jpg"
-                                )
-                                if avatar_url
-                                else None,
-                                reply_count=parse_comment_count(row.get("reply_count")),
-                            )
+                            if avatar_url
+                            else None,
+                            reply_count=parse_comment_count(row.get("reply_count")),
                         )
-        return comments, parse_comment_count(payload.get("total_number"))
+                    )
+        return Page(
+            tuple(comments),
+            next_position=offset + len(rows)
+            if rows and payload.get("has_more") not in (0, "0")
+            else None,
+            total=parse_comment_count(payload.get("total_number")),
+        )
 
     async def _get_comment_sticker_urls(self) -> dict[str, str]:
         async with self._comment_stickers_lock:

@@ -9,12 +9,14 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..downloaders import AiohttpDownloader, YtDlpDownloader
-from ..exception import ContentUnavailableError
+from ..exception import ContentUnavailableError, ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     ImageContent,
     Platform,
     Post,
@@ -26,6 +28,7 @@ from ..utils.comments import (
     fetch_comment_json,
     html_comment_content,
     parse_comment_count,
+    parse_comment_id,
 )
 from ..utils.media_files import generate_file_name
 from ..utils.url import is_trusted_https_url
@@ -280,51 +283,9 @@ class HupuParser(BaseParser):
                 else None,
             )
         created = str(thread.get("createdAt") or "")
-        comments = []
-        if self.cfg.collection.max_comments > 0:
-            params = {"fid": "", "tid": thread_id, "order": "score", "page": "1"}
-            query = "&".join(f"{key}={params[key]}" for key in sorted(params))
-            signature = md5(
-                f"{query}HUPU_SALT_AKJfoiwer394Jeiow4u309".encode(),
-                usedforsecurity=False,
-            ).hexdigest()
-            payload = await fetch_comment_json(
-                self.session,
-                "https://bbs.mobileapi.hupu.com/1/7.5.51/threads/getsThreadPostList",
-                params={**params, "sign": signature},
-                headers=MOBILE_PAGE_HEADERS,
-            )
-            match payload:
-                case {"data": {"result": {"list": list(rows)}}}:
-                    for row in rows:
-                        match row:
-                            case {"content": str(html), "userName": str(name)}:
-                                contents = html_comment_content(
-                                    html, url, self.MEDIA_DOMAINS, self.downloader
-                                )
-                                if not contents:
-                                    continue
-                                avatar = comment_media_url(
-                                    row.get("userImg"), self.MEDIA_DOMAINS
-                                )
-                                comments.append(
-                                    Comment(
-                                        author=name,
-                                        contents=contents,
-                                        avatar=self.downloader.download(
-                                            avatar, default_suffix=".jpg"
-                                        )
-                                        if avatar
-                                        else None,
-                                        timestamp=parse_comment_count(
-                                            row.get("create_time")
-                                        ),
-                                        like_count=parse_comment_count(
-                                            row.get("light_count")
-                                        ),
-                                        location=str(row.get("location") or ""),
-                                    )
-                                )
+        comments, comment_count, comment_thread = await self._initial_comments(
+            "thread", thread_id
+        )
         return Post(
             platform=self.platform,
             source_id=thread_id,
@@ -338,4 +299,65 @@ class HupuParser(BaseParser):
             ),
             contents=contents,  # type: ignore
             comments=comments,
+            comment_count=comment_count,
+            comment_thread=comment_thread,
         )
+
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one page of Hupu replies in score order."""
+        page = 1 if position is None else position
+        if type(page) is not int or page < 1:
+            raise ParseException("Invalid Hupu comment page")
+
+        url = f"https://bbs.hupu.com/{thread.source_id}.html"
+        params = {
+            "fid": "",
+            "tid": thread.source_id,
+            "order": "score",
+            "page": str(page),
+        }
+        query = "&".join(f"{key}={params[key]}" for key in sorted(params))
+        signature = md5(
+            f"{query}HUPU_SALT_AKJfoiwer394Jeiow4u309".encode(),
+            usedforsecurity=False,
+        ).hexdigest()
+        payload = await fetch_comment_json(
+            self.session,
+            "https://bbs.mobileapi.hupu.com/1/7.5.51/threads/getsThreadPostList",
+            params={**params, "sign": signature},
+            headers=MOBILE_PAGE_HEADERS,
+        )
+        match payload:
+            case {"data": {"result": {"list": list(rows)}}}:
+                pass
+            case _:
+                raise ParseException("Hupu did not return comment rows")
+
+        comments = []
+        for row in rows:
+            match row:
+                case {"content": str(html), "userName": str(name)}:
+                    contents = html_comment_content(
+                        html, url, self.MEDIA_DOMAINS, self.downloader
+                    )
+                    if not contents:
+                        continue
+                    avatar = comment_media_url(row.get("userImg"), self.MEDIA_DOMAINS)
+                    comments.append(
+                        Comment(
+                            author=name,
+                            contents=contents,
+                            source_id=parse_comment_id(row.get("pid")),
+                            avatar=self.downloader.download(
+                                avatar, default_suffix=".jpg"
+                            )
+                            if avatar
+                            else None,
+                            timestamp=parse_comment_count(row.get("create_time")),
+                            like_count=parse_comment_count(row.get("light_count")),
+                            location=str(row.get("location") or ""),
+                        )
+                    )
+        return Page(tuple(comments), next_position=page + 1 if rows else None)

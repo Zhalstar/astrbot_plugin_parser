@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 from aiohttp import ClientSession, ClientTimeout
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..exception import ParseException
-from ..models import LoginEvent, Platform, Post
+from ..models import Comment, CommentThread, LoginEvent, Platform, Post
 from ..models.login import LoginCredential
 from ..utils.redirect import resolve_redirect
 
@@ -150,6 +151,41 @@ class BaseParser:
     def supports_search(self) -> bool:
         """Whether this parser provides search."""
         return type(self).search is not BaseParser.search
+
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read a page from a thread advertised by this parser.
+
+        Args:
+            thread: Platform resource returned with the parsed post.
+            position: Continuation position, or None for the first page.
+
+        Returns:
+            The comments in platform order and their continuation position.
+
+        Raises:
+            ParseException: The parser does not provide comment pagination.
+        """
+        raise ParseException(
+            f"{self.platform.name} does not provide comment pagination"
+        )
+
+    async def _initial_comments(
+        self, kind: str, source_id: str
+    ) -> tuple[list[Comment], int | None, CommentThread | None]:
+        if self.cfg.collection.max_comments <= 0:
+            return [], None, None
+        thread = CommentThread(kind, source_id, state="retry_first")
+        try:
+            page = await self.get_comment_page(thread, None)
+        except ParseException:
+            return [], None, thread
+        return (
+            list(page.items),
+            page.total,
+            CommentThread.from_page(kind, source_id, page),
+        )
 
     async def parse_with_redirect(
         self,

@@ -10,7 +10,7 @@ body { margin: 0; }
 .identity { flex: 1; min-width: 0; }
 .header .avatar { width: 80px; height: 80px; }
 .avatar { display: block; flex: none; border-radius: 50%; object-fit: cover; background: #c8d6df; }
-.logo { display: block; flex: none; max-width: 100px; max-height: 80px; object-fit: contain; }
+.logo { display: block; flex: none; width: auto; max-width: 70px; height: 55px; object-fit: contain; }
 .header .name { font-size: 28px; line-height: 35px; color: #007aff; }
 .header .name + .meta { margin-top: 5px; }
 .meta, figcaption { font-size: 24px; line-height: 30px; color: #888; }

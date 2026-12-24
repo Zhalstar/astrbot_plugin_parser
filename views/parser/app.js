@@ -1,4 +1,4 @@
-import { downloadMedia, getResult, getSearchThumbnail, searchMedia, startParse } from "./api.js";
+import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse } from "./api.js";
 import { setIcon } from "./icons.js";
 import { setupPlatformManagement } from "./platforms.js";
 import { setupSamples } from "./samples.js";
@@ -28,8 +28,20 @@ let resultData;
 let media = [];
 const mediaUpdates = [];
 let selectedPlatform;
-let searchKeyword = "";
+let activeSearch;
 let showingSearchCandidates = false;
+const pendingComments = new WeakSet();
+const pageLoads = new WeakMap();
+const pageObserver = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting || !target.isConnected || !target.classList.contains("awaiting-page")) continue;
+    const load = pageLoads.get(target);
+    pageObserver.unobserve(target);
+    pageLoads.delete(target);
+    target.classList.remove("awaiting-page");
+    load?.();
+  }
+});
 const searchImageObserver = new IntersectionObserver((entries, observer) => {
   for (const { isIntersecting, target } of entries) {
     if (!isIntersecting) continue;
@@ -51,6 +63,37 @@ const searchCoverPreviewObserver = new ResizeObserver((entries) => {
     text.style.setProperty("--preview-lines", String(lines));
   }
 });
+
+function observeNextPage(footer, load) {
+  footer.classList.add("awaiting-page");
+  pageLoads.set(footer, load);
+  pageObserver.observe(footer);
+}
+
+function clearPagination(container) {
+  for (const footer of container.querySelectorAll(".awaiting-page")) {
+    pageObserver.unobserve(footer);
+    pageLoads.delete(footer);
+    footer.classList.remove("awaiting-page");
+  }
+}
+
+function setPaginationStatus(feedback, key) {
+  if (key) feedback.dataset.i18n = key;
+  else delete feedback.dataset.i18n;
+  feedback.textContent = key ? t(key) : "";
+}
+
+function showPageRetry(footer, load) {
+  const button = makeElement("button", "pagination-retry", t("retry"));
+  button.type = "button";
+  button.dataset.i18n = "retry";
+  button.addEventListener("click", () => {
+    button.remove();
+    load();
+  }, { once: true });
+  footer.append(button);
+}
 
 function updateStatus(key, error = false) {
   statusKey = key;
@@ -481,22 +524,96 @@ function renderResult(data, fallbackUrl = "") {
     panel.append(stats);
   }
 
-  if (data.comments?.length) {
+  const comments = data.comments ?? [];
+  if (data.comment_preview_limit !== 0 && (comments.length || data.comment_page || data.comment_state)) {
     const section = makeElement("section", "comments");
     section.setAttribute("aria-label", t("comments"));
     const commentHeading = makeElement("h3");
     const label = makeElement("span");
     label.dataset.i18n = "comments";
     commentHeading.append(label);
-    if (Number.isInteger(data.comment_count)) {
-      commentHeading.append(makeElement("span", "comment-count", data.comment_count.toLocaleString(locale)));
-    }
+    const count = makeElement("span", "comment-count");
+    if (Number.isInteger(data.comment_count)) count.textContent = data.comment_count.toLocaleString(locale);
+    commentHeading.append(count);
     const list = makeElement("ul", "comments-list");
-    for (const comment of data.comments) {
-      const replies = (comment.replies ?? []).map((reply) => renderComment(reply, [], comment));
-      list.append(renderComment(comment, replies));
-    }
+    const appendComments = (items) => {
+      for (const comment of items) {
+        const replies = (comment.replies ?? []).map((reply) => renderComment(reply, [], comment));
+        list.append(renderComment(comment, replies));
+      }
+    };
+    let visible = data.visible_comments ?? (data.comment_preview_limit ?? comments.length);
+    appendComments(comments.slice(0, visible));
     section.append(commentHeading, list);
+    const controls = makeElement("div", "pagination-actions");
+    const feedback = makeElement("span", "status");
+    feedback.setAttribute("role", "status");
+    controls.append(feedback);
+    section.append(controls);
+    async function loadMoreComments() {
+      if (!section.isConnected) return;
+      if (visible < comments.length) {
+        appendComments(comments.slice(visible));
+        visible = data.visible_comments = comments.length;
+        translate(section);
+        for (const update of mediaUpdates) update();
+        if (data.comment_page?.cursor) observeNextPage(controls, loadMoreComments);
+        return;
+      }
+      const job = currentJob;
+      const page = data.comment_page;
+      if (!job || !page?.cursor || pendingComments.has(data)) return;
+      pendingComments.add(data);
+      data.comment_error = null;
+      setPaginationStatus(feedback, "loadingComments");
+      let added;
+      try {
+        const response = await getComments(job, page.feed, page.cursor);
+        if (currentJob !== job || data.comment_page !== page) return;
+        mergeMedia(response.media);
+        added = response.comments;
+        comments.push(...added);
+        data.comments = comments;
+        data.visible_comments = comments.length;
+        data.comment_page = response.next_cursor ? { feed: page.feed, cursor: response.next_cursor } : null;
+        if (Number.isInteger(response.comment_count)) data.comment_count = response.comment_count;
+        data.comment_state = response.next_cursor ? null : response.first_page_only
+          ? "commentPreviewOnly" : comments.length ? "commentsFinished" : "noComments";
+      } catch (error) {
+        if (currentJob !== job) return;
+        data.comment_error = ["expiredResult", "loginRequired"].includes(error?.message)
+          ? error.message : "commentsFailed";
+      } finally {
+        pendingComments.delete(data);
+      }
+      if (!section.isConnected) {
+        if (resultContent.hasChildNodes() && !showingSearchCandidates) showResult();
+        return;
+      }
+      if (added) {
+        appendComments(added);
+        visible = data.visible_comments;
+        if (Number.isInteger(data.comment_count)) count.textContent = data.comment_count.toLocaleString(locale);
+        translate(section);
+        for (const update of mediaUpdates) update();
+      }
+      updateCommentPagination();
+    }
+
+    function updateCommentPagination() {
+      if (pendingComments.has(data)) {
+        setPaginationStatus(feedback, "loadingComments");
+      } else if (data.comment_error) {
+        setPaginationStatus(feedback, data.comment_error);
+        if (data.comment_error !== "expiredResult") showPageRetry(controls, loadMoreComments);
+      } else {
+        setPaginationStatus(feedback, data.comment_state);
+        if (visible < comments.length || data.comment_page?.cursor) {
+          observeNextPage(controls, loadMoreComments);
+        }
+      }
+    }
+    updateCommentPagination();
     panel.append(section);
   }
   return panel;
@@ -504,9 +621,18 @@ function renderResult(data, fallbackUrl = "") {
 
 function showResult() {
   if (showingSearchCandidates) return;
+  clearPagination(resultContent);
   mediaUpdates.length = 0;
   resultContent.replaceChildren(renderResult(resultData, inputText));
   translate(results);
+}
+
+function mergeMedia(items) {
+  for (const [index, item] of items.entries()) {
+    if (!media[index] || media[index].status === "pending" || item.status !== "pending") {
+      media[index] = item;
+    }
+  }
 }
 
 function inferInputAction(text = input.value) {
@@ -546,9 +672,14 @@ async function parseInput(text, platform, candidateId) {
   samples.setBusy(true);
   updateInputActions();
   inputText = text.trim();
+  showingSearchCandidates = false;
   platformSearchResults.hidden = true;
+  clearPagination(resultContent);
   resultContent.replaceChildren();
+  window.scrollTo(0, 0);
+  currentJob = undefined;
   resultData = undefined;
+  media = [];
   mediaUpdates.length = 0;
   updateStatus("parsing");
   try {
@@ -556,7 +687,7 @@ async function parseInput(text, platform, candidateId) {
     currentJob = id;
     while (true) {
       const state = await getResult(id);
-      media = state.media;
+      mergeMedia(state.media);
       if (state.result && !resultData) {
         resultData = state.result;
         showResult();
@@ -584,159 +715,205 @@ async function searchInput() {
   const keyword = input.value.trim();
   const platform = selectedPlatform;
   if (busy || !keyword || !platform?.supports_search) return;
-  busy = true;
-  samples.setBusy(true);
-  updateInputActions();
-  searchKeyword = "";
+  const search = { platform, keyword, items: [], seenPages: new Set() };
+  activeSearch = search;
   showingSearchCandidates = true;
   searchImageObserver.disconnect();
   searchCoverPreviewObserver.disconnect();
+  clearPagination(platformSearchResults);
   platformSearchResults.classList.remove("text-results");
   platformSearchResults.hidden = false;
+  clearPagination(resultContent);
   resultContent.replaceChildren();
-  platformSearchResults.replaceChildren(makeElement("p", "status", t("searching")));
-  try {
-    const items = await searchMedia(platform.name, keyword);
-    if (selectedPlatform !== platform) return;
-    searchKeyword = keyword;
-    resultContent.replaceChildren();
-    platformSearchResults.replaceChildren();
-    if (!items.length) {
-      platformSearchResults.append(makeElement("p", "status", t("noSearchResults")));
-      return;
-    }
-    const textOnly = !items.some((item) => item.cover);
-    const compactCount = new Intl.NumberFormat(locale, {
-      notation: "compact",
-      maximumFractionDigits: 1,
-    });
-    platformSearchResults.classList.toggle("text-results", textOnly);
-    for (const [index, item] of items.entries()) {
-      const button = makeElement("button", "search-result");
-      button.type = "button";
-      const title = item.title?.trim();
-      const summary = item.summary?.trim();
-      const coverSummary = summary !== title ? summary : "";
-      const coverText = !textOnly && !item.cover ? coverSummary || title : "";
-      if (textOnly) {
-        button.append(makeElement("span", "search-result-number", String(index + 1)));
-      }
-      const counts = [
-        [item.view_count, "searchPlays", "video-play"],
-        [item.like_count, "postLikes", "heart"],
-      ].filter(([value]) => Number.isInteger(value) && value > 0);
-      let duration = "";
-      if (item.duration > 0) {
-        const minutes = Math.floor(item.duration / 60);
-        const seconds = String(item.duration % 60).padStart(2, "0");
-        const hours = Math.floor(minutes / 60);
-        duration = hours
-          ? `${hours}:${String(minutes % 60).padStart(2, "0")}:${seconds}`
-          : `${minutes}:${seconds}`;
-      }
-      if (!textOnly) {
-        const cover = makeElement("span", "search-result-cover");
-        if (coverText) {
-          cover.classList.add("text-cover");
-          const preview = makeElement("span", "search-cover-preview");
-          const text = makeElement("span", "search-cover-preview-text", coverText);
-          if (!coverSummary) text.classList.add("search-cover-preview-title");
-          preview.append(text);
-          cover.append(preview);
-          searchCoverPreviewObserver.observe(preview);
-        } else {
-          const placeholder = makeElement("span", "search-cover-placeholder");
-          setIcon(placeholder, "image");
-          cover.append(placeholder);
-        }
-        if (item.cover) {
-          const image = makeElement("img", "search-thumbnail");
-          image.alt = "";
-          image.loading = "lazy";
-          image.dataset.candidateId = item.candidate_id;
-          image.addEventListener("load", () => image.classList.add("is-loaded"), { once: true });
-          image.addEventListener("error", () => image.remove(), { once: true });
-          cover.append(image);
-          searchImageObserver.observe(image);
-        }
-        if (counts.length || duration) {
-          const overlay = makeElement("span", "search-cover-stats");
-          if (counts.length) {
-            const metrics = makeElement("span", "search-cover-counts");
-            for (const [value, label, icon] of counts) {
-              const metric = makeElement("span", "search-cover-count");
-              setIcon(metric, icon);
-              metric.append(formatCompactCount(value) ?? compactCount.format(value));
-              metric.title = `${value.toLocaleString(locale)} ${t(label)}`;
-              metrics.append(metric);
-            }
-            overlay.append(metrics);
-          }
-          if (duration) overlay.append(makeElement("span", "search-cover-duration", duration));
-          cover.append(overlay);
-        }
-        button.append(cover);
-      }
-      const details = makeElement("span", "search-result-details");
-      if (!coverText || (coverSummary && title)) {
-        details.append(makeElement("span", "search-result-title", item.title));
-      }
-      if (textOnly && item.summary) {
-        details.append(makeElement("span", "search-result-summary", item.summary));
-      }
-      const subtitle = [
-        item.author?.name,
-        ...(textOnly
-          ? [duration, ...counts.map(([value, label]) => `${formatCompactCount(value) ?? value.toLocaleString(locale)} ${t(label)}`)]
-          : [coverText ? "" : item.summary]),
-      ].filter(Boolean).join(" · ");
-      if (subtitle) {
-        const byline = makeElement("span", "search-result-byline");
-        if (item.author?.name && item.author.avatar) {
-          const avatar = makeElement("img", "search-result-avatar");
-          avatar.alt = "";
-          avatar.loading = "lazy";
-          avatar.dataset.candidateId = item.candidate_id;
-          avatar.dataset.kind = "avatar";
-          avatar.addEventListener("error", () => avatar.remove(), { once: true });
-          byline.append(avatar);
-          searchImageObserver.observe(avatar);
-        }
-        byline.append(makeElement("span", "search-result-subtitle", subtitle));
-        details.append(byline);
-      }
-      button.append(details);
-      button.addEventListener("click", () => {
-        if (busy) return;
-        platformSearchResults.hidden = true;
-        input.value = item.url;
-        showingSearchCandidates = false;
-        homeButton.title = t("backToCandidates");
-        homeButton.setAttribute("aria-label", homeButton.title);
-        updateInputActions();
-        parseInput(item.url, item.platform.name, item.candidate_id);
-      });
-      platformSearchResults.append(button);
-    }
-  } catch (error) {
-    if (selectedPlatform !== platform) return;
-    searchCoverPreviewObserver.disconnect();
-    platformSearchResults.replaceChildren(
-      makeElement("p", "status", t(error?.message === "unsupported" ? "unsupported" : "searchFailed")),
-    );
-  } finally {
-    busy = false;
-    samples.setBusy(false);
+  window.scrollTo(0, 0);
+  resultData = undefined;
+  currentJob = undefined;
+  mediaUpdates.length = 0;
+  updateStatus(null);
+  await loadSearchPage(search, 1);
+}
+
+async function loadSearchPage(search, page) {
+  if (activeSearch !== search || (page === 1 && busy)) return;
+  if (page === 1) {
+    busy = true;
+    samples.setBusy(true);
     updateInputActions();
+  }
+  const footer = makeElement("div", "pagination-actions");
+  const feedback = makeElement("span", "status");
+  setPaginationStatus(feedback, "searching");
+  feedback.setAttribute("role", "status");
+  footer.append(feedback);
+  platformSearchResults.querySelector(".pagination-actions")?.remove();
+  if (page === 1) platformSearchResults.replaceChildren();
+  platformSearchResults.append(footer);
+  try {
+    const { items, next_page } = await searchMedia(search.platform.name, search.keyword, page);
+    if (activeSearch !== search) return;
+    const identity = (item) => item.url || item.source_id || item.candidate_id;
+    const signature = JSON.stringify(items.map(identity));
+    const nextPage = search.seenPages.has(signature) ? null : next_page;
+    search.seenPages.add(signature);
+    const seen = new Set(search.items.map(identity));
+    const added = items.filter((item) => {
+      const key = identity(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const start = search.items.length;
+    search.items.push(...added);
+    const textOnly = !search.items.some((item) => item.cover);
+    footer.remove();
+    if (start && textOnly !== platformSearchResults.classList.contains("text-results")) {
+      searchImageObserver.disconnect();
+      searchCoverPreviewObserver.disconnect();
+      platformSearchResults.replaceChildren();
+      appendSearchResults(search.items, 0, textOnly);
+    } else {
+      appendSearchResults(added, start, textOnly);
+    }
+    platformSearchResults.append(footer);
+    setPaginationStatus(feedback, nextPage ? null : search.items.length ? "searchFinished" : "noSearchResults");
+    if (nextPage) observeNextPage(footer, () => loadSearchPage(search, nextPage));
+  } catch (error) {
+    if (activeSearch !== search) return;
+    setPaginationStatus(feedback, error?.message === "unsupported" ? "unsupported" : "searchFailed");
+    showPageRetry(footer, () => loadSearchPage(search, page));
+  } finally {
+    if (page === 1) {
+      busy = false;
+      samples.setBusy(false);
+      updateInputActions();
+    }
+  }
+}
+
+function appendSearchResults(items, start, textOnly) {
+  const compactCount = new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
+  platformSearchResults.classList.toggle("text-results", textOnly);
+  for (const [index, item] of items.entries()) {
+    const button = makeElement("button", "search-result");
+    button.type = "button";
+    const title = item.title?.trim();
+    const summary = item.summary?.trim();
+    const coverSummary = summary !== title ? summary : "";
+    const coverText = !textOnly && !item.cover ? coverSummary || title : "";
+    if (textOnly) {
+      button.append(makeElement("span", "search-result-number", String(start + index + 1)));
+    }
+    const counts = [
+      [item.view_count, "searchPlays", "video-play"],
+      [item.like_count, "postLikes", "heart"],
+    ].filter(([value]) => Number.isInteger(value) && value > 0);
+    let duration = "";
+    if (item.duration > 0) {
+      const minutes = Math.floor(item.duration / 60);
+      const seconds = String(item.duration % 60).padStart(2, "0");
+      const hours = Math.floor(minutes / 60);
+      duration = hours
+        ? `${hours}:${String(minutes % 60).padStart(2, "0")}:${seconds}`
+        : `${minutes}:${seconds}`;
+    }
+    if (!textOnly) {
+      const cover = makeElement("span", "search-result-cover");
+      if (coverText) {
+        cover.classList.add("text-cover");
+        const preview = makeElement("span", "search-cover-preview");
+        const text = makeElement("span", "search-cover-preview-text", coverText);
+        if (!coverSummary) text.classList.add("search-cover-preview-title");
+        preview.append(text);
+        cover.append(preview);
+        searchCoverPreviewObserver.observe(preview);
+      } else {
+        const placeholder = makeElement("span", "search-cover-placeholder");
+        setIcon(placeholder, "image");
+        cover.append(placeholder);
+      }
+      if (item.cover) {
+        const image = makeElement("img", "search-thumbnail");
+        image.alt = "";
+        image.loading = "lazy";
+        image.dataset.candidateId = item.candidate_id;
+        image.addEventListener("load", () => image.classList.add("is-loaded"), { once: true });
+        image.addEventListener("error", () => image.remove(), { once: true });
+        cover.append(image);
+        searchImageObserver.observe(image);
+      }
+      if (counts.length || duration) {
+        const overlay = makeElement("span", "search-cover-stats");
+        if (counts.length) {
+          const metrics = makeElement("span", "search-cover-counts");
+          for (const [value, label, icon] of counts) {
+            const metric = makeElement("span", "search-cover-count");
+            setIcon(metric, icon);
+            metric.append(formatCompactCount(value) ?? compactCount.format(value));
+            metric.title = `${value.toLocaleString(locale)} ${t(label)}`;
+            metrics.append(metric);
+          }
+          overlay.append(metrics);
+        }
+        if (duration) overlay.append(makeElement("span", "search-cover-duration", duration));
+        cover.append(overlay);
+      }
+      button.append(cover);
+    }
+    const details = makeElement("span", "search-result-details");
+    if (!coverText || (coverSummary && title)) {
+      details.append(makeElement("span", "search-result-title", item.title));
+    }
+    if (textOnly && item.summary) {
+      details.append(makeElement("span", "search-result-summary", item.summary));
+    }
+    const subtitle = [
+      item.author?.name,
+      ...(textOnly
+        ? [duration, ...counts.map(([value, label]) => `${formatCompactCount(value) ?? value.toLocaleString(locale)} ${t(label)}`)]
+        : [coverText ? "" : item.summary]),
+    ].filter(Boolean).join(" · ");
+    if (subtitle) {
+      const byline = makeElement("span", "search-result-byline");
+      if (item.author?.name && item.author.avatar) {
+        const avatar = makeElement("img", "search-result-avatar");
+        avatar.alt = "";
+        avatar.loading = "lazy";
+        avatar.dataset.candidateId = item.candidate_id;
+        avatar.dataset.kind = "avatar";
+        avatar.addEventListener("error", () => avatar.remove(), { once: true });
+        byline.append(avatar);
+        searchImageObserver.observe(avatar);
+      }
+      byline.append(makeElement("span", "search-result-subtitle", subtitle));
+      details.append(byline);
+    }
+    button.append(details);
+    button.addEventListener("click", () => {
+      if (busy) return;
+      if (activeSearch) activeSearch.scrollTop = window.scrollY;
+      platformSearchResults.hidden = true;
+      input.value = item.url;
+      showingSearchCandidates = false;
+      homeButton.title = t("backToCandidates");
+      homeButton.setAttribute("aria-label", homeButton.title);
+      updateInputActions();
+      parseInput(item.url, item.platform.name, item.candidate_id);
+    });
+    platformSearchResults.append(button);
   }
 }
 
 homeButton.addEventListener("click", () => {
-  if (searchKeyword) {
+  clearPagination(resultContent);
+  if (activeSearch) {
     showingSearchCandidates = true;
     platformSearchResults.hidden = false;
     resultContent.replaceChildren();
-    input.value = searchKeyword;
+    input.value = activeSearch.keyword;
+    window.scrollTo(0, activeSearch.scrollTop ?? 0);
     homeButton.title = t("home");
     homeButton.setAttribute("aria-label", homeButton.title);
   } else if (!busy) {
@@ -750,7 +927,7 @@ homeButton.addEventListener("click", () => {
     updateStatus(null);
   }
   updateInputActions();
-  input.focus();
+  input.focus({ preventScroll: true });
 });
 
 byId("parse-form").addEventListener("submit", (event) => {
@@ -773,8 +950,9 @@ const samples = setupSamples((text, platform) => {
   return parseInput(text, platform);
 }, (platform) => {
   selectedPlatform = platform;
-  searchKeyword = "";
+  activeSearch = undefined;
   showingSearchCandidates = false;
+  clearPagination(platformSearchResults);
   searchImageObserver.disconnect();
   searchCoverPreviewObserver.disconnect();
   platformSearchResults.hidden = true;
@@ -816,7 +994,7 @@ bridge.onContext((context) => {
   document.title = t("title");
   translate();
   if (statusKey) status.textContent = t(statusKey);
-  homeButton.title = searchKeyword && !showingSearchCandidates
+  homeButton.title = activeSearch && !showingSearchCandidates
     ? t("backToCandidates")
     : t("home");
   homeButton.setAttribute("aria-label", homeButton.title);

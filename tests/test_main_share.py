@@ -235,6 +235,7 @@ async def test_title_only_share_card_uses_exact_match_and_cools_down(
     detail = Post(platform, url=TARGET_URL, contents=[TextContent("Original")])
     parser = Mock(
         spec=BaseParser,
+        platform=platform,
         supports_search=True,
         search=AsyncMock(return_value=results),
         search_url=Mock(return_value=("bilibili", re.match(".+", TARGET_URL))),
@@ -273,14 +274,20 @@ async def test_title_only_share_card_uses_exact_match_and_cools_down(
     await plugin.on_message(event)
 
     parser.search.assert_awaited_once_with(
-        "A Video", count=config.collection.search_count
+        "A Video", page=1, count=config.collection.search_count
     )
     if has_exact_match:
         parser.parse.assert_awaited_once()
-        plugin.sender.send_post.assert_awaited_once_with(
-            event,
-            Post(platform, title="A Video", url=TARGET_URL, contents=detail.contents),
+        plugin.sender.send_post.assert_awaited_once()
+        sent_event, sent_post = plugin.sender.send_post.await_args.args
+        assert sent_event is event
+        assert (sent_post.platform, sent_post.title, sent_post.url) == (
+            platform,
+            "A Video",
+            TARGET_URL,
         )
+        (sent_body,) = sent_post.contents
+        assert isinstance(sent_body, TextContent) and sent_body.text == "Original"
     else:
         parser.parse.assert_not_awaited()
         plugin.sender.send_post.assert_not_awaited()
@@ -294,7 +301,9 @@ async def test_retry_after_failed_automatic_send(plugin, make_parser_config):
     service._key_patterns = [("example", re.compile(r"https://example\.com/\w+"))]
     result = Post(Platform("example", "Example"), contents=[TextContent("Post")])
     parse = AsyncMock(return_value=result)
-    service._parser_map["example"] = Mock(parse=parse)
+    service._parser_map["example"] = Mock(
+        spec=BaseParser, platform=result.platform, parse=parse
+    )
     plugin.service = service
     plugin.sender = MessageSender(config, service, PostCardRenderer(config, service))
 
@@ -343,3 +352,4 @@ async def test_retry_after_failed_automatic_send(plugin, make_parser_config):
     await plugin.on_message(alias_event)
     assert event.send.await_count == 2
     alias_event.send.assert_not_awaited()
+    assert parse.await_count == 2

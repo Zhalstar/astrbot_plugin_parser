@@ -1,4 +1,21 @@
 <div class="grid{% if text_only %} text-results{% endif %}" id="search-grid">
+    {%- if header %}
+    <div class="search-header">
+        {%- if header.astrbot_logo %}<img class="search-astrbot-logo" src="{{ header.astrbot_logo }}" alt="AstrBot">{% endif %}
+        <span class="search-field">
+            <span class="search-keyword">{{ header.keyword }}</span>
+            <svg class="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5"/>
+                <path d="m16 16 4 4"/>
+            </svg>
+        </span>
+        <span class="search-instructions">发'&lt;序号&gt; '选择， 发'页&lt;序号&gt; '翻页</span>
+        <span class="search-platform">
+            {%- if header.logo %}<img src="{{ header.logo }}" alt="{{ header.platform }}">
+            {%- else %}{{ header.platform }}{% endif %}
+        </span>
+    </div>
+    {%- endif %}
     {%- if text_only %}<div class="text-result-list">{% endif %}
     {%- for card in cards %}
     {%- if text_only %}

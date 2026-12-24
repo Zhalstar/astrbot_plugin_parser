@@ -161,6 +161,47 @@ async def test_multi_selection_sends_distinct_choices_in_reply_order(
 
 
 @pytest.mark.asyncio
+async def test_page_reply_keeps_search_platform_and_selects_from_the_new_page(
+    chat_search,
+):
+    plugin, first, recall = chat_search
+    second = Post(
+        first.platform, title="Second page", url="https://example.invalid/video/2"
+    )
+    plugin.service.search = AsyncMock(return_value=[second])
+    original = make_event("找片 example")
+    page_reply = make_event("页2")
+    number_reply = make_event("1")
+
+    async def send_menu(event, image):
+        if event is original:
+            return "page-one"
+        recall.assert_not_awaited()
+        return "page-two"
+
+    plugin.sender.send_search_candidates.side_effect = send_menu
+
+    async with asyncio.TaskGroup() as tasks:
+        command = tasks.create_task(search(plugin, original, "example"))
+        session_id = await wait_for_registration(page_reply)
+        await SessionWaiter.trigger(session_id, page_reply)
+        assert not command.done()
+        assert page_reply.is_stopped()
+        recall.assert_awaited_once_with(original, "page-one")
+        await SessionWaiter.trigger(session_id, number_reply)
+        assert await command == []
+
+    plugin.service.search.assert_awaited_once_with(
+        "bilibili", "example", page=2, count=10
+    )
+    plugin.service.parse_search_result.assert_awaited_once_with(second)
+    assert recall.await_args_list == [
+        call(original, "page-one"),
+        call(original, "page-two"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_numbered_selection_expires_without_recalling_menu(chat_search):
     plugin, _, recall = chat_search
     reply = make_event("1")
@@ -217,6 +258,36 @@ async def test_search_alias_replaces_the_numbered_selection(
         "多词 关键词", platform_name=platform_name, count=10
     )
     recall.assert_awaited_once_with(original, "menu")
+
+
+@pytest.mark.asyncio
+async def test_new_search_sends_candidates_before_recalling_previous_menu(chat_search):
+    plugin, _, recall = chat_search
+    original = make_event("找片 original")
+    replacement = make_event("找片 replacement")
+    reply = make_event("1")
+
+    async def send_menu(event, image):
+        if event is original:
+            return "first-menu"
+        recall.assert_not_awaited()
+        return "second-menu"
+
+    plugin.sender.send_search_candidates.side_effect = send_menu
+    async with asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(search(plugin, original, "original"))
+        old_session = await wait_for_registration(reply)
+        second = tasks.create_task(search(plugin, replacement, "replacement"))
+        await first
+        new_session = await wait_for_registration(reply)
+        assert new_session != old_session
+        recall.assert_awaited_once_with(original, "first-menu")
+        await SessionWaiter.trigger(new_session, reply)
+        await second
+    assert recall.await_args_list == [
+        call(original, "first-menu"),
+        call(replacement, "second-menu"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -384,10 +455,12 @@ async def test_chat_search_limits_display_selection_and_cover_loading(
             article_source: article_cover,
             avatar_source: author_avatar,
         },
+        keyword="example",
     )
     if render_fails:
         assert messages == [
-            "搜索结果\n"
+            "搜索结果 · 第 1 页\n"
+            "回复序号选择，发送「页2」等翻页\n"
             "1. Video\n   Author · 3:21 · 1,200 次播放 · 34 个赞\n"
             "2. Missing cover\n"
             "3. Map<T>\n   Actual summary · 1:00"

@@ -8,6 +8,7 @@ from typing import ClassVar
 from aiohttp import ClientError
 from bs4 import BeautifulSoup
 
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..constants import COMMON_HEADER
 from ..downloaders import AiohttpDownloader, YtDlpDownloader
@@ -15,6 +16,7 @@ from ..exception import ParseException
 from ..models import (
     Author,
     Comment,
+    CommentThread,
     Content,
     GalleryContent,
     ImageContent,
@@ -28,6 +30,7 @@ from ..utils.comments import (
     comment_media_url,
     fetch_comment_json,
     parse_comment_count,
+    parse_comment_id,
 )
 from ..utils.cookie import CookieJar
 from ..utils.counts import parse_count
@@ -218,7 +221,9 @@ class AcfunParser(BaseParser):
             contents.append(GalleryContent(images))
         else:
             contents.extend(images)
-        comments, comment_count = await self._fetch_comments(moment_id, source_type=4)
+        comments, comment_count, comment_thread = await self._initial_comments(
+            "4", moment_id
+        )
         return Post(
             platform=self.platform,
             url=f"https://m.acfun.cn/communityCircle/moment/{moment_id}",
@@ -227,86 +232,94 @@ class AcfunParser(BaseParser):
             contents=contents,
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
         )
 
-    async def _fetch_comments(
-        self, source_id: str, *, source_type: int
-    ) -> tuple[list[Comment], int | None]:
-        if self.cfg.collection.max_comments <= 0:
-            return [], None
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read one AcFun comment page by page number."""
+        page = 1 if position is None else position
+        if type(page) is not int or page < 1:
+            raise ParseException("Invalid AcFun comment page")
 
         payload = await fetch_comment_json(
             self.session,
             f"{self.BASE_URL}/rest/pc-direct/comment/list",
-            params={"sourceId": source_id, "sourceType": source_type, "page": 1},
+            params={
+                "sourceId": thread.source_id,
+                "sourceType": int(thread.kind),
+                "page": page,
+            },
             headers=COMMON_HEADER,
         )
-        if payload.get("result") != 0:
-            return [], None
+        rows = payload.get("rootComments")
+        if payload.get("result") != 0 or not isinstance(rows, list):
+            raise ParseException("AcFun did not return comment rows")
 
         comments = []
         sticker_sources: dict[str, MediaSource] = {}
-        rows = payload.get("rootComments")
-        if isinstance(rows, list):
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                text = row.get("content")
-                if not isinstance(text, str) or not (text := text.strip()):
-                    continue
-                body = ()
-                if tokens := set(self.COMMENT_STICKER_PATTERN.findall(text)):
-                    body = catalog_comment_body(
-                        text,
-                        tokens,
-                        await self._get_comment_sticker_urls(),
-                        self.comment_downloader,
-                        sticker_sources,
-                    )
-                timestamp = parse_comment_count(row.get("timestamp"))
-                if timestamp is not None and timestamp >= 10**12:
-                    timestamp //= 1000
-                # AcFun uses headUrl for the profile picture and avatarImage for its frame.
-                avatar_candidates = []
-                if isinstance(head_urls := row.get("headUrl"), list):
-                    avatar_candidates.extend(
-                        entry.get("url")
-                        for entry in head_urls
-                        if isinstance(entry, dict)
-                    )
-                if isinstance(avatar_info := row.get("userHeadImgInfo"), dict):
-                    avatar_candidates.append(avatar_info.get("thumbnailImageCdnUrl"))
-                avatar_urls = list(
-                    dict.fromkeys(
-                        url
-                        for candidate in avatar_candidates
-                        if (
-                            url := comment_media_url(
-                                candidate, self.COMMENT_MEDIA_HOSTS
-                            )
-                        )
-                    )
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            text = row.get("content")
+            if not isinstance(text, str) or not (text := text.strip()):
+                continue
+            body = ()
+            if tokens := set(self.COMMENT_STICKER_PATTERN.findall(text)):
+                body = catalog_comment_body(
+                    text,
+                    tokens,
+                    await self._get_comment_sticker_urls(),
+                    self.comment_downloader,
+                    sticker_sources,
                 )
-                device = row.get("deviceModel")
-                comments.append(
-                    Comment(
-                        author=str(row.get("userName") or "AcFun 用户"),
-                        contents=body or (TextContent(text),),
-                        timestamp=timestamp,
-                        like_count=parse_comment_count(row.get("likeCount")),
-                        avatar=self.comment_downloader.download(
-                            avatar_urls[0],
-                            default_suffix=".jpg",
-                            backup_urls=tuple(avatar_urls[1:]),
-                        )
-                        if avatar_urls
-                        else None,
-                        reply_count=parse_comment_count(row.get("subCommentCount")),
-                        pinned=row.get("isSticky") is True,
-                        device=device.strip() if isinstance(device, str) else "",
-                    )
+            timestamp = parse_comment_count(row.get("timestamp"))
+            if timestamp is not None and timestamp >= 10**12:
+                timestamp //= 1000
+            # AcFun uses headUrl for the profile picture and avatarImage for its frame.
+            avatar_candidates = []
+            if isinstance(head_urls := row.get("headUrl"), list):
+                avatar_candidates.extend(
+                    entry.get("url") for entry in head_urls if isinstance(entry, dict)
                 )
-        return comments, parse_comment_count(payload.get("commentCount"))
+            if isinstance(avatar_info := row.get("userHeadImgInfo"), dict):
+                avatar_candidates.append(avatar_info.get("thumbnailImageCdnUrl"))
+            avatar_urls = list(
+                dict.fromkeys(
+                    url
+                    for candidate in avatar_candidates
+                    if (url := comment_media_url(candidate, self.COMMENT_MEDIA_HOSTS))
+                )
+            )
+            device = row.get("deviceModel")
+            comments.append(
+                Comment(
+                    author=str(row.get("userName") or "AcFun 用户"),
+                    contents=body or (TextContent(text),),
+                    source_id=parse_comment_id(row.get("commentId")),
+                    timestamp=timestamp,
+                    like_count=parse_comment_count(row.get("likeCount")),
+                    avatar=self.comment_downloader.download(
+                        avatar_urls[0],
+                        default_suffix=".jpg",
+                        backup_urls=tuple(avatar_urls[1:]),
+                    )
+                    if avatar_urls
+                    else None,
+                    reply_count=parse_comment_count(row.get("subCommentCount")),
+                    pinned=row.get("isSticky") is True,
+                    device=device.strip() if isinstance(device, str) else "",
+                )
+            )
+        last_page = parse_comment_count(payload.get("totalPage"))
+        return Page(
+            tuple(comments),
+            next_position=page + 1
+            if rows and (last_page is None or page < last_page)
+            else None,
+            total=parse_comment_count(payload.get("commentCount")),
+        )
 
     async def _get_comment_sticker_urls(self) -> dict[str, str]:
         async with self._comment_stickers_lock:
@@ -418,7 +431,9 @@ class AcfunParser(BaseParser):
             dimensions=dimensions,
         )
 
-        comments, comment_count = await self._fetch_comments(str(acid), source_type=3)
+        comments, comment_count, comment_thread = await self._initial_comments(
+            "3", str(acid)
+        )
         return Post(
             platform=self.platform,
             url=url,
@@ -428,6 +443,7 @@ class AcfunParser(BaseParser):
             contents=[video],
             comments=comments,
             comment_count=comment_count,
+            comment_thread=comment_thread,
             like_count=like_count,
             view_count=view_count,
         )
