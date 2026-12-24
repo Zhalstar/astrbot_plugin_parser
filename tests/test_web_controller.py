@@ -1118,7 +1118,7 @@ async def test_comment_preview_reports_its_limit_without_offering_a_next_page(
 
     assert job.result["comments"][0]["contents"] == [{"text": "Preview"}]
     assert job.result["comment_state"] == "commentPreviewOnly"
-    assert job.result["comment_page"] is None
+    assert job.result["comment_cursor"] is None
 
 
 @pytest.mark.asyncio
@@ -1144,26 +1144,32 @@ async def test_initial_comment_state_controls_whether_webui_can_load(
 
     await controller._parse_job(job, "video URL")
 
-    continuation = job.result["comment_page"]
+    cursor = job.result["comment_cursor"]
     if not can_load:
-        assert continuation is None and not job.comment_feeds
+        assert cursor is None and not job.comment_cursors
         return
-    assert continuation["loaded"] == (state == "more")
-    with bind_request(
-        query=f"id=post&feed={continuation['feed']}&cursor={continuation['cursor']}"
-    ):
+    assert cursor
+    with bind_request(query=f"id=post&cursor={cursor}"):
         assert (await controller.comments()).status_code == 200
     load.assert_awaited_once_with("bilibili", thread, position)
 
 
 @pytest.mark.asyncio
 async def test_comment_pages_are_private_retryable_and_keep_the_next_position(
-    controller: WebController, monkeypatch: pytest.MonkeyPatch
+    controller: WebController, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     controller.config.collection.max_comments = 1
     thread = CommentThread("video", "42", state="more", next_position="first-offset")
     inline = Comment("Pinned", source_id="1", contents=(TextContent("First"),))
-    new = Comment("Viewer", source_id="2", contents=(TextContent("Second"),))
+    image = tmp_path / "reply.png"
+    Image.new("RGB", (1, 1)).save(image)
+    reply = Comment(
+        "Reply author",
+        contents=(TextContent("Reply"), ImageContent(MediaSource.from_path(image))),
+    )
+    new = Comment(
+        "Viewer", source_id="2", contents=(TextContent("Second"),), replies=(reply,)
+    )
     buffered = Comment("Viewer", source_id="3", contents=(TextContent("Buffered"),))
     post = Post(
         Platform("bilibili", "Bilibili"),
@@ -1186,12 +1192,15 @@ async def test_comment_pages_are_private_retryable_and_keep_the_next_position(
     assert job.result["comment_preview_limit"] == 1
     assert [comment["source_id"] for comment in job.result["comments"]] == ["1", "3"]
     load.assert_not_awaited()
-    start = job.result["comment_page"]
-    assert start["loaded"]
-    query = f"id=post&feed={start['feed']}&cursor={start['cursor']}"
+    cursor = job.result["comment_cursor"]
+    assert cursor
+    query = f"id=post&cursor={cursor}"
 
     with bind_request(query=query, username="other"):
         assert (await controller.comments()).status_code == 404
+    controller.jobs["other-post"] = ParseJob(owner="owner")
+    with bind_request(query=f"id=other-post&cursor={cursor}"):
+        assert (await controller.comments()).status_code == 400
     load.assert_not_awaited()
     with bind_request(query=query):
         assert (await controller.comments()).status_code == 502
@@ -1202,14 +1211,23 @@ async def test_comment_pages_are_private_retryable_and_keep_the_next_position(
     load.assert_awaited_with("bilibili", thread, "first-offset")
     assert load.await_count == 2
 
-    with bind_request(
-        query=f"id=post&feed={start['feed']}&cursor={first['next_cursor']}"
-    ):
-        final = json.loads(bytes((await controller.comments()).body))
+    with bind_request(query=f"id=post&cursor={first['next_cursor']}"):
+        response, replay = await asyncio.gather(
+            controller.comments(), controller.comments()
+        )
+    final = json.loads(bytes(response.body))
+    assert json.loads(bytes(replay.body)) == final
     assert [item["source_id"] for item in final["comments"]] == ["2"]
+    reply = final["comments"][0]["replies"][0]
+    assert reply["contents"][0] == {"text": "Reply"}
+    media_index = reply["contents"][1]["media"]
+    assert final["media"][media_index]["status"] == "ready"
     assert final["comment_count"] == 3
     assert final["next_cursor"] is None
+    with bind_request(query=query):
+        assert (await controller.comments()).status_code == 400
     load.assert_awaited_with("bilibili", thread, "offset")
+    assert load.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -1228,15 +1246,14 @@ async def test_comment_scroll_stops_when_upstream_repeats_a_batch(
     job = ParseJob(owner="owner")
     controller.jobs["post"] = job
     await controller._parse_job(job, "article URL")
-    page = job.result["comment_page"]
-    query = f"id=post&feed={page['feed']}"
+    cursor = job.result["comment_cursor"]
 
-    with bind_request(query=f"{query}&cursor={page['cursor']}"):
+    with bind_request(query=f"id=post&cursor={cursor}"):
         second = json.loads(bytes((await controller.comments()).body))
-    with bind_request(query=f"{query}&cursor={second['next_cursor']}"):
+    with bind_request(query=f"id=post&cursor={second['next_cursor']}"):
         assert (await controller.comments()).status_code == 502
 
-    assert job.comment_feeds[page["feed"]].position == 3
+    load.assert_awaited_with("csdn", thread, 3)
 
 
 @pytest.mark.asyncio

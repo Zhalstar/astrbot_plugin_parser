@@ -525,7 +525,7 @@ function renderResult(data, fallbackUrl = "") {
   }
 
   const comments = data.comments ?? [];
-  if (data.comment_preview_limit !== 0 && (comments.length || data.comment_page || data.comment_state)) {
+  if (data.comment_preview_limit !== 0 && (comments.length || data.comment_cursor || data.comment_state)) {
     const section = makeElement("section", "comments");
     section.setAttribute("aria-label", t("comments"));
     const commentHeading = makeElement("h3");
@@ -557,25 +557,25 @@ function renderResult(data, fallbackUrl = "") {
         visible = data.visible_comments = comments.length;
         translate(section);
         for (const update of mediaUpdates) update();
-        if (data.comment_page?.cursor) observeNextPage(controls, loadMoreComments);
+        updateCommentPagination();
         return;
       }
       const job = currentJob;
-      const page = data.comment_page;
-      if (!job || !page?.cursor || pendingComments.has(data)) return;
+      const cursor = data.comment_cursor;
+      if (!job || !cursor || pendingComments.has(data)) return;
       pendingComments.add(data);
       data.comment_error = null;
       setPaginationStatus(feedback, "loadingComments");
       let added;
       try {
-        const response = await getComments(job, page.feed, page.cursor);
-        if (currentJob !== job || data.comment_page !== page) return;
+        const response = await getComments(job, cursor);
+        if (currentJob !== job || data.comment_cursor !== cursor) return;
         mergeMedia(response.media);
         added = response.comments;
         comments.push(...added);
         data.comments = comments;
         data.visible_comments = comments.length;
-        data.comment_page = response.next_cursor ? { feed: page.feed, cursor: response.next_cursor } : null;
+        data.comment_cursor = response.next_cursor;
         if (Number.isInteger(response.comment_count)) data.comment_count = response.comment_count;
         data.comment_state = response.next_cursor ? null : response.first_page_only
           ? "commentPreviewOnly" : comments.length ? "commentsFinished" : "noComments";
@@ -608,7 +608,7 @@ function renderResult(data, fallbackUrl = "") {
         if (data.comment_error !== "expiredResult") showPageRetry(controls, loadMoreComments);
       } else {
         setPaginationStatus(feedback, data.comment_state);
-        if (visible < comments.length || data.comment_page?.cursor) {
+        if (visible < comments.length || data.comment_cursor) {
           observeNextPage(controls, loadMoreComments);
         }
       }

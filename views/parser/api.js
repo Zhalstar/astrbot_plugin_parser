@@ -15,8 +15,8 @@ export function searchMedia(platform, keyword, page) {
   return bridge.apiPost("search", { platform, keyword, page });
 }
 
-export function getComments(id, feed, cursor) {
-  return bridge.apiGet("comments", { id, feed, cursor });
+export function getComments(id, cursor) {
+  return bridge.apiGet("comments", { id, cursor });
 }
 
 export function getSearchThumbnail(candidateId, kind) {

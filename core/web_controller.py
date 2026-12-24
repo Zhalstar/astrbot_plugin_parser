@@ -278,13 +278,11 @@ class WebItem:
 class CommentFeed:
     platform: str
     thread: CommentThread
-    cursor: str | None = field(default_factory=lambda: uuid4().hex)
     position: PagePosition | None = None
     positions: set[PagePosition] = field(default_factory=set)
     seen: set[str] = field(default_factory=set)
     batches: set[frozenset[Hashable]] = field(default_factory=set)
-    previous_cursor: str | None = None
-    previous_page: dict | None = None
+    previous: tuple[str, dict] | None = None
 
 
 @dataclass(slots=True)
@@ -297,7 +295,7 @@ class ParseJob:
     assets: dict[MediaSource, WebAsset] = field(default_factory=dict)
     items_by_source: dict[MediaSource, list[WebItem]] = field(default_factory=dict)
     sticker_indexes: dict[MediaSource, int] = field(default_factory=dict)
-    comment_feeds: dict[str, CommentFeed] = field(default_factory=dict)
+    comment_cursors: dict[str, CommentFeed] = field(default_factory=dict)
     comment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     task: asyncio.Task[None] | None = None
     expires: float = 0
@@ -705,24 +703,19 @@ class WebController:
         job = self._current_job()
         if job is None:
             return error_response("expiredResult", status_code=404)
-        feed_id = request.query.get("feed", "")
         cursor = request.query.get("cursor", "")
-        feed = job.comment_feeds.get(feed_id)
-        if feed is None or not cursor:
-            return error_response("invalidInput", status_code=400)
 
         async with job.comment_lock:
             if self._current_job() is not job:
                 return error_response("expiredResult", status_code=404)
-            if cursor == feed.previous_cursor and feed.previous_page is not None:
-                return json_response(
-                    {
-                        **feed.previous_page,
-                        "media": [item.to_payload() for item in job.items],
-                    }
-                )
-            if cursor != feed.cursor:
+            feed = job.comment_cursors.get(cursor)
+            if feed is None:
                 return error_response("invalidInput", status_code=400)
+            previous = feed.previous
+            if previous is not None and cursor == previous[0]:
+                return json_response(
+                    {**previous[1], "media": [item.to_payload() for item in job.items]}
+                )
             try:
                 async with asyncio.timeout(self.config.network.common_timeout):
                     page = await self.service.get_comment_page(
@@ -774,18 +767,21 @@ class WebController:
             )
             if batch:
                 feed.batches.add(batch)
+            if previous is not None:
+                del job.comment_cursors[previous[0]]
             feed.position = page.next_position
+            next_cursor = None
             if feed.position is not None:
                 feed.positions.add(feed.position)
-            feed.previous_cursor = cursor
-            feed.cursor = uuid4().hex if feed.position is not None else None
+                next_cursor = uuid4().hex
+                job.comment_cursors[next_cursor] = feed
             result = {
                 "comments": serialized,
-                "next_cursor": feed.cursor,
+                "next_cursor": next_cursor,
                 "comment_count": page.total,
                 "first_page_only": page.first_page_only,
             }
-            feed.previous_page = result
+            feed.previous = (cursor, result)
             try:
                 await self._load_job_assets(
                     job,
@@ -951,13 +947,13 @@ class WebController:
             if cover_index is None:
                 cover_index = add_image(post.cover)
 
-            comment_page = None
+            comment_cursor = None
             comment_state = None
             thread = post.comment_thread
             if thread is not None and thread.state == "preview_only":
                 comment_state = "commentPreviewOnly"
             elif thread is not None and thread.state in ("more", "retry_first"):
-                feed_id = uuid4().hex
+                comment_cursor = uuid4().hex
                 position = thread.next_position
                 feed = CommentFeed(post.platform.name, thread, position=position)
                 if position is not None:
@@ -965,12 +961,7 @@ class WebController:
                 feed.seen.update(
                     comment.source_id for comment in post.comments if comment.source_id
                 )
-                job.comment_feeds[feed_id] = feed
-                comment_page = {
-                    "feed": feed_id,
-                    "cursor": feed.cursor,
-                    "loaded": thread.state == "more",
-                }
+                job.comment_cursors[comment_cursor] = feed
 
             return {
                 "platform": asdict(post.platform),
@@ -984,7 +975,7 @@ class WebController:
                 "cover": cover_index,
                 "items": indexes,
                 "comments": self._serialize_comments(job, post.comments),
-                "comment_page": comment_page,
+                "comment_cursor": comment_cursor,
                 "comment_state": comment_state,
                 "comment_count": post.comment_count,
                 "comment_preview_limit": max(0, self.config.collection.max_comments),

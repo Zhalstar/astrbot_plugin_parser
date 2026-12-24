@@ -355,7 +355,7 @@ async with self.session.get(url, headers=headers) as response:
 - 解析阶段保留获取到的完整正文和媒体。来源选择和访问限制属于解析流程，下载限制在加载媒体时执行。聊天中的媒体数量、正文截取、封面显示、附加链接展示和发送格式由发送阶段决定。
 - `collection.max_comments` 控制一级评论的请求数量。支持指定条数的平台应将它传入请求，其他平台读取首批结果。设为 `0` 时跳过单独的评论请求。解析器保留正文响应附带的评论，以及评论接口实际返回的评论和楼中楼。
 - `collection.fetch_comment_replies` 控制是否发起专门补取楼中楼的后续请求。开关关闭时仍保留已经随正文或评论返回的楼中楼。
-- 聊天和 WebUI 共用首批评论采集。聊天发送时截取一级评论，WebUI 首屏按配置显示，滚动到评论区底部时先展开本批剩余评论，再请求下一页。实现了 `get_comment_page()` 的解析器可在首批结果中附带续页位置，由 WebUI 通过所属解析任务加载后续评论，按来源评论 ID 去重。
+- 聊天和 WebUI 共用首批评论采集。聊天发送时截取一级评论，WebUI 首屏按配置显示，滚动到评论区底部时先展开本批剩余评论，再请求下一页。实现了 `get_comment_page()` 的解析器可在首批结果中附带续页位置，WebUI 通过解析任务 ID 和服务端签发的页令牌加载后续评论，按来源评论 ID 去重。
 - `CommentThread.state` 描述首批采集后的状态。只有 `more` 携带续页位置，`end` 表示已到末页，`preview_only` 表示当前只提供预览，`retry_first` 表示首批请求失败、可重试。
 
 - 用 `MarkdownContent` 保存包含引用、代码或表格的连续正文，按原文顺序与图片和视频混排。卡片和 Web 预览共用 Markdown 渲染，公式显示 LaTeX 源码。卡片按 Markdown 块分页。聊天和公开服务直接返回 Markdown 源文。 [文章解析](core/utils/article.py) · [Markdown 渲染](core/utils/markdown.py)
