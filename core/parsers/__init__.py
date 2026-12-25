@@ -25,6 +25,7 @@ from .qzone import QZoneParser
 from .shipinhao import ShipinhaoParser
 from .steam import SteamParser
 from .taptap import TapTapParser
+from .telegram import TelegramParser
 from .tieba import TiebaParser
 from .tiktok import TikTokParser
 from .toutiao import ToutiaoParser
@@ -78,4 +79,5 @@ __all__ = [
     "LinuxDoParser",
     "LofterParser",
     "TapTapParser",
+    "TelegramParser",
 ]
