@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -873,6 +874,7 @@ async def test_parse_failure_reports_public_error(
         "result": None,
         "error": message,
         "media": [],
+        "translation_on_demand": False,
     }
 
 
@@ -1395,3 +1397,134 @@ async def test_login_stream_encodes_qr_and_closes_flow(
         'data: {"status":"failed"}\n\n' if fails else 'data: {"status": "success"}\n\n',
     ]
     assert closed.is_set()
+
+
+class _TranslationProvider:
+    def __init__(self, text: str = "【语言：英文】\n你好世界") -> None:
+        self.text = text
+        self.calls: list[dict[str, object]] = []
+
+    async def text_chat(self, **kwargs: object) -> SimpleNamespace:
+        self.calls.append(kwargs)
+        return SimpleNamespace(completion_text=self.text)
+
+    def meta(self) -> SimpleNamespace:
+        return SimpleNamespace(id="fake-translation", provider_type="chat_completion")
+
+
+@pytest.mark.asyncio
+async def test_web_translate_registered_text_and_reuses_cache(controller, monkeypatch):
+    controller.config.translate.web_on_demand = True
+    provider = _TranslationProvider()
+    monkeypatch.setattr(
+        controller.service.translator,
+        "_get_provider",
+        AsyncMock(return_value=provider),
+    )
+    post = Post(
+        Platform("x", "X"),
+        contents=[MarkdownContent("Hello world")],
+        comments=[Comment("Reader", contents=(TextContent("Comment text"),))],
+    )
+    monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=post))
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+    await controller._parse_job(job, "https://x.com/a/status/1")
+    assert job.result is not None
+    result = job.result
+    text_index = result["items"][0]
+    text_key = job.items[text_index].fields["translation_key"]
+    comment_key = result["comments"][0]["translation_key"]
+    assert isinstance(text_key, str) and text_key
+    assert isinstance(comment_key, str) and comment_key
+
+    with bind_request(query="id=post", username="owner"):
+        response = await controller.result()
+    payload = json.loads(bytes(response.body))
+    assert payload["translation_on_demand"] is True
+    assert payload["media"][text_index]["translation_key"] == text_key
+    assert payload["result"]["comments"][0]["translation_key"] == comment_key
+
+    with bind_request({"id": "post", "keys": [text_key]}, username="owner"):
+        response = await controller.translate()
+    assert response.status_code == 200
+    entry = json.loads(bytes(response.body))["translations"][text_key]
+    assert entry["text"] == "你好世界"
+    assert entry["source_language"] == "英文"
+    assert entry["language_code"] == "en"
+    assert "html" in entry
+    assert len(provider.calls) == 1
+    assert set(provider.calls[0]) == {"prompt", "system_prompt"}
+    assert provider.calls[0]["prompt"] == "Hello world"
+
+    with bind_request({"id": "post", "keys": [text_key]}, username="owner"):
+        response = await controller.translate()
+    assert response.status_code == 200
+    assert len(provider.calls) == 1
+
+    with bind_request({"id": "post", "keys": [comment_key]}, username="owner"):
+        response = await controller.translate()
+    assert response.status_code == 200
+    entry = json.loads(bytes(response.body))["translations"][comment_key]
+    assert entry["text"] == "你好世界"
+    assert "html" not in entry
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_web_translate_guards_disabled_owner_and_unregistered_text(
+    controller, monkeypatch
+):
+    provider = _TranslationProvider()
+    monkeypatch.setattr(
+        controller.service.translator,
+        "_get_provider",
+        AsyncMock(return_value=provider),
+    )
+    post = Post(Platform("x", "X"), contents=[TextContent("Hello world")])
+    other_post = Post(Platform("x", "X"), contents=[TextContent("Different text")])
+    monkeypatch.setattr(
+        controller.service, "parse_url", AsyncMock(side_effect=[post, post, other_post])
+    )
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+    await controller._parse_job(job, "video URL")
+    assert job.items[0].fields.get("translation_key") is None
+
+    with bind_request({"id": "post", "keys": ["anything"]}, username="owner"):
+        assert (await controller.translate()).status_code == 403
+    assert provider.calls == []
+
+    controller.config.translate.web_on_demand = True
+    enabled = ParseJob(owner="owner")
+    controller.jobs["enabled"] = enabled
+    await controller._parse_job(enabled, "video URL")
+    key = enabled.items[0].fields["translation_key"]
+    assert isinstance(key, str) and key
+
+    with bind_request({"id": "missing", "keys": [key]}, username="owner"):
+        assert (await controller.translate()).status_code == 404
+    with bind_request({"id": "enabled", "keys": [key]}, username="intruder"):
+        assert (await controller.translate()).status_code == 404
+
+    invalid_payloads = [
+        [],
+        {"id": "enabled"},
+        {"id": "enabled", "keys": []},
+        {"id": "enabled", "keys": "short"},
+        {"id": "enabled", "keys": ["x" * 65]},
+        {"id": "enabled", "keys": [f"k{index}" for index in range(65)]},
+        {"id": "enabled", "keys": ["unknown"]},
+    ]
+    for payload in invalid_payloads:
+        with bind_request(payload, username="owner"):
+            assert (await controller.translate()).status_code == 400
+    assert provider.calls == []
+
+    other = ParseJob(owner="owner")
+    controller.jobs["other"] = other
+    await controller._parse_job(other, "video URL")
+    other_key = other.items[0].fields["translation_key"]
+    with bind_request({"id": "enabled", "keys": [other_key]}, username="owner"):
+        assert (await controller.translate()).status_code == 400
+    assert provider.calls == []

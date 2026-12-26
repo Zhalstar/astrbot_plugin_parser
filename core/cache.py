@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
 
-from .models import Comment, Post
+from .models import Comment, Post, Translation
 
 type PagePosition = int | str
 
@@ -52,6 +52,17 @@ class CommentPageKey(_ScopedKey):
     sort: str = ""
     position: PagePosition | None = None
     page_size: int | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TranslationKey(_ScopedKey):
+    """Identify one translation by provider, target language, and source text."""
+
+    platform: str = ""
+    access_scope: str = ""
+    provider: str
+    target_language: str
+    content_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,3 +245,30 @@ class ParserCache:
             self._search_pages.aclose(),
             self._comment_pages.aclose(),
         )
+
+
+class TranslationCache:
+    """Cache successful translations independently of parser result caches."""
+
+    def __init__(self, *, ttl: float = 3600, capacity: int = 512) -> None:
+        self._table = _CacheTable[TranslationKey, Translation | None](
+            ttl=ttl, capacity=capacity
+        )
+
+    async def get(
+        self, key: TranslationKey, *, load: Callable[[], Awaitable[Translation | None]]
+    ) -> Translation | None:
+        """Return a cached translation or coalesce concurrent loads.
+
+        Failures and untranslatable results are not stored, so a later request
+        can retry after the provider becomes available.
+        """
+        return await self._table.get(
+            key,
+            load=load,
+            should_store=lambda value: value is not None,
+        )
+
+    async def aclose(self) -> None:
+        """Clear entries and cancel outstanding translation requests."""
+        await self._table.aclose()

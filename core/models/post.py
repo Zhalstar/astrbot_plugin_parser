@@ -10,6 +10,7 @@ from .content import (
     PostReferenceContent,
     StickerContent,
     TextContent,
+    Translation,
 )
 from .media import MediaSource
 
@@ -85,6 +86,8 @@ class Comment:
     """平台展示的评论设备名称"""
     author_replied: bool = False
     """原内容作者是否回复过这条评论"""
+    translation: Translation | None = None
+    """Machine translation for display; set on presentation copies only."""
 
     @property
     def text(self) -> str:

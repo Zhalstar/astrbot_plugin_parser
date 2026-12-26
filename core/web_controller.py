@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import tomllib
 from collections import OrderedDict
@@ -69,6 +70,8 @@ from .utils.time import get_friendly_time
 _PARSE_JOB_TIMEOUT = 180
 _SEARCH_THUMBNAIL_TIMEOUT = 5
 _MAX_SEARCH_CANDIDATES = 768
+_MAX_TRANSLATION_SOURCES = 4096
+_MAX_TRANSLATION_KEYS = 64
 
 _MEDIA_TYPES = {
     AudioContent: "audio",
@@ -298,6 +301,7 @@ class ParseJob:
     sticker_indexes: dict[MediaSource, int] = field(default_factory=dict)
     comment_cursors: dict[str, CommentFeed] = field(default_factory=dict)
     comment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    translation_sources: dict[str, tuple[str, bool]] = field(default_factory=dict)
     task: asyncio.Task[None] | None = None
     expires: float = 0
 
@@ -371,6 +375,7 @@ class WebController:
             ("/parse", self.parse, ["POST"], "Start link parsing"),
             ("/result", self.result, ["GET"], "Read a parse result"),
             ("/comments", self.comments, ["GET"], "Load a comment page"),
+            ("/translate", self.translate, ["POST"], "Translate parsed text"),
             ("/media/download", self.download, ["GET"], "Download parsed media"),
             ("/login", self.login, ["GET"], "Stream platform login status"),
             ("/login/check", self.check_login, ["POST"], "Check platform credentials"),
@@ -696,6 +701,7 @@ class WebController:
                 "result": job.result,
                 "error": job.error,
                 "media": [item.to_payload() for item in job.items],
+                "translation_on_demand": self.service.translator.web_enabled,
             }
         )
 
@@ -781,6 +787,7 @@ class WebController:
                 "next_cursor": next_cursor,
                 "comment_count": page.total,
                 "first_page_only": page.first_page_only,
+                "translation_on_demand": self.service.translator.web_enabled,
             }
             feed.previous = (cursor, result)
             try:
@@ -797,8 +804,84 @@ class WebController:
                         asset.status = "failed"
                         asset.error = "mediaUnavailable"
             return json_response(
-                {**result, "media": [item.to_payload() for item in job.items]}
+                {
+                    **result,
+                    "media": [item.to_payload() for item in job.items],
+                }
             )
+
+    def _register_translation(
+        self, job: ParseJob, text: str, *, markdown: bool = False
+    ) -> str | None:
+        """Register parsed text that the view may translate on demand."""
+        translator = self.service.translator
+        if not translator.web_enabled or not translator.needs_translation(text):
+            return None
+        prefix = "md:" if markdown else "txt:"
+        digest = hashlib.sha256((prefix + text).encode("utf-8")).hexdigest()[:24]
+        if (
+            digest not in job.translation_sources
+            and len(job.translation_sources) >= _MAX_TRANSLATION_SOURCES
+        ):
+            return None
+        job.translation_sources[digest] = (text, markdown)
+        return digest
+
+    def _register_content_translation(
+        self, job: ParseJob, content: TextContent | MarkdownContent
+    ) -> str | None:
+        """Register the display source of a text component for translation."""
+        if isinstance(content, MarkdownContent):
+            return self._register_translation(job, content.text, markdown=True)
+        if content.markdown:
+            return self._register_translation(job, content.markdown, markdown=True)
+        return self._register_translation(job, content.text)
+
+    async def translate(self):
+        """Translate registered texts for the parse job owner on demand."""
+        if not self.service.translator.web_enabled:
+            return error_response("translationDisabled", status_code=403)
+        payload = await request.json(default={})
+        if not isinstance(payload, dict):
+            return error_response("invalidInput", status_code=400)
+        job_id = payload.get("id")
+        job = self.jobs.get(job_id) if isinstance(job_id, str) else None
+        if (
+            job is None
+            or job.owner != request.username
+            or (job.expires and job.expires <= monotonic())
+        ):
+            return error_response("expiredResult", status_code=404)
+        keys = payload.get("keys")
+        if (
+            not isinstance(keys, list)
+            or not keys
+            or len(keys) > _MAX_TRANSLATION_KEYS
+            or any(not isinstance(key, str) or len(key) > 64 for key in keys)
+        ):
+            return error_response("invalidInput", status_code=400)
+        units = {
+            key: job.translation_sources[key][0]
+            for key in dict.fromkeys(keys)
+            if key in job.translation_sources
+        }
+        if not units:
+            return error_response("invalidInput", status_code=400)
+        translations = await self.service.translator.translate_many(units)
+        result = {}
+        for key, translation in translations.items():
+            if not isinstance(key, str):
+                continue
+            _, markdown = job.translation_sources[key]
+            entry: dict[str, str] = {
+                "text": translation.text,
+                "source_language": translation.source_language,
+                "language_code": translation.language_code,
+            }
+            if markdown:
+                entry["html"] = "".join(render_markdown(translation.text))
+            result[key] = entry
+        return json_response({"translations": result})
 
     async def download(self):
         job = self._current_job()
@@ -853,6 +936,7 @@ class WebController:
                 "pinned": comment.pinned,
                 "author_liked": comment.author_liked,
                 "author_replied": comment.author_replied,
+                "translation_key": self._register_translation(job, comment.text),
             }
 
         return [
@@ -937,7 +1021,10 @@ class WebController:
                         )
                     continue
                 if isinstance(content, (TextContent, MarkdownContent)):
-                    indexes.append(add_item(WebItem.from_content(content)))
+                    index = add_item(WebItem.from_content(content))
+                    if key := self._register_content_translation(job, content):
+                        job.items[index].fields["translation_key"] = key
+                    indexes.append(index)
                     continue
                 if isinstance(content, LinkContent):
                     indexes.append(

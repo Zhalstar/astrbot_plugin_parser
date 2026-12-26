@@ -48,6 +48,7 @@ from .models.login import LoginCredential
 from .parsers import BaseParser
 from .parsers.base import LoginFlow
 from .utils.debounce import Debouncer
+from .utils.translate import TranslationService
 
 type ParseCandidate = tuple[str, Callable[[], Awaitable[Post | None]]]
 
@@ -58,6 +59,7 @@ class ParserService:
     def __init__(self, config: PluginConfig) -> None:
         self._config = config
         self._cache = ParserCache()
+        self.translator = TranslationService(config)
         self._debouncer = Debouncer(config)
         self._resources: AsyncExitStack | None = None
         self._parser_map: dict[str, BaseParser] = {}
@@ -92,6 +94,7 @@ class ParserService:
             self._instances = instances
             self._refresh_parser_routes()
             self._cache = ParserCache()
+            self.translator = TranslationService(self._config)
             self._resources = resources.pop_all()
 
     def _refresh_parser_routes(self) -> None:
@@ -167,6 +170,7 @@ class ParserService:
         for task in tasks:
             task.cancel()
         await self._cache.aclose()
+        await self.translator.aclose()
         pending = cast("tuple[Awaitable[object], ...]", tasks)
         await asyncio.gather(*pending, return_exceptions=True)
         await asyncio.gather(

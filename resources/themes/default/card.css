@@ -22,6 +22,13 @@ body { margin: 0; }
 h1 { margin: 0; font-size: 30px; line-height: 38px; font-weight: 400; }
 h2 { margin: 0; font-size: 24px; }
 .copy, .markdown pre, .comment-body, td, th, figcaption { white-space: pre-wrap; }
+.translation {
+    margin-top: 8px; border-left: 3px solid #8fb4cc; padding-left: 12px;
+}
+.translation-label { font-size: 18px; line-height: 24px; color: #7b8a99; margin-bottom: 2px; }
+.translation .copy { color: #2f3b48; }
+.markdown + .translation-label, .copy + .translation-label { margin-top: 10px; }
+.comment-body.translation { margin-top: 8px; }
 .image-description { font-size: 22px; line-height: 1.45; color: #666; white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy.video-summary { line-height: 1.5; }
 .markdown a { color: #0065cf; }

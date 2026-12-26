@@ -17,6 +17,7 @@ from .content import (
     StickerContent,
     SubtitleTrack,
     TextContent,
+    Translation,
     VideoChapter,
     VideoContent,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "TextContent",
     "StickerContent",
     "SubtitleTrack",
+    "Translation",
     "VideoChapter",
     "VideoContent",
 ]

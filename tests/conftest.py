@@ -46,6 +46,14 @@ def make_parser_config(tmp_path: Path, plugin_dir: Path) -> Callable[..., Plugin
                 source_max_minute=1,
                 proxy="",
             ),
+            translate=SimpleNamespace(
+                provider_id="",
+                target_language="简体中文",
+                card_auto=False,
+                card_mode="bilingual",
+                web_on_demand=False,
+            ),
+            context=None,
             rules=SimpleNamespace(debounce_interval=0),
             collection=SimpleNamespace(
                 max_comments=0, fetch_comment_replies=True, search_count=10

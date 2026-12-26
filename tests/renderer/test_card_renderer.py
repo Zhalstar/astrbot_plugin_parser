@@ -22,6 +22,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     PostReferenceContent,
     StickerContent,
     TextContent,
+    Translation,
     VideoContent,
 )
 from data.plugins.astrbot_plugin_parser.core.renderer import PostCardRenderer
@@ -633,3 +634,102 @@ async def test_overheight_card_separates_comments_before_splitting_body(
     assert all("<footer>" not in document for document in documents)
     for index, document in enumerate(documents[1:]):
         assert f"Reader {index}" in document and "Body" not in document
+
+
+def _translation_post():
+    quoted = Post(
+        Platform("x", "X"),
+        contents=[TextContent("Quoted text")],
+    )
+    comment = Comment(
+        "Reader",
+        contents=(TextContent("Comment text"),),
+        replies=(Comment("Reply", contents=(TextContent("Reply text"),)),),
+    )
+    post = Post(
+        Platform("x", "X"),
+        contents=[
+            MarkdownContent("Hello world"),
+            TextContent("Body text"),
+            PostReferenceContent(quoted, relation="quote"),
+        ],
+        comments=[comment],
+    )
+    translations = {
+        id(post.contents[0]): Translation("你好世界", source_language="英文"),
+        id(post.contents[1]): Translation("正文", source_language="英文"),
+        id(quoted.contents[0]): Translation("引用内容", source_language="英文"),
+        id(comment): Translation("评论内容", source_language="英文"),
+        id(comment.replies[0]): Translation("回复内容", source_language="英文"),
+    }
+    return post, translations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["bilingual", "translation", "original"])
+async def test_card_translation_modes_label_machine_translation(
+    make_parser_config, plugin_dir: Path, monkeypatch, mode
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    config.translate.card_mode = mode
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    post, translations = _translation_post()
+    markups = []
+
+    def fake_render(markup, **options):
+        markups.append(markup)
+        return b"png"
+
+    monkeypatch.setattr(blitz_py, "render_png", fake_render)
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+
+    if mode == "original":
+        assert "Hello world" in markup
+        assert "Body text" in markup
+        assert "Quoted text" in markup
+        assert "Comment text" in markup
+        assert "Reply text" in markup
+        assert "机器翻译" not in markup
+        assert "你好世界" not in markup
+        return
+
+    assert "机器翻译 · 译自英文" in markup
+    assert markup.count("机器翻译 · 译自英文") == 5
+    if mode == "bilingual":
+        for text in ("Hello world", "Body text", "Quoted text", "Comment text", "Reply text"):
+            assert text in markup
+    else:
+        for text in ("Hello world", "Body text", "Quoted text", "Comment text", "Reply text"):
+            assert text not in markup
+    for text in ("你好世界", "正文", "引用内容", "评论内容", "回复内容"):
+        assert text in markup
+
+
+@pytest.mark.asyncio
+async def test_card_without_translations_keeps_original_only(
+    make_parser_config, plugin_dir: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    config.translate.card_mode = "bilingual"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    post, _ = _translation_post()
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "Hello world" in markup
+    assert "机器翻译" not in markup
+    assert "你好世界" not in markup
