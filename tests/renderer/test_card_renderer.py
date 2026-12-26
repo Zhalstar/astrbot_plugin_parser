@@ -766,3 +766,36 @@ async def test_card_labels_mixed_chinese_translation_as_foreign_terms(
     assert "含外文 · 已译" in markup
     assert "译自中文" not in markup
     assert "Cursor（AI 编辑器）" in markup
+
+
+@pytest.mark.asyncio
+async def test_card_bilingual_shows_translation_above_divider_and_original(
+    make_parser_config, plugin_dir: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    text = TextContent("Original body")
+    translation = Translation("译文内容", source_language="英文", language_code="en")
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(
+        Post(Platform("x", "X"), contents=[text]),
+        translations={id(text): translation},
+    )
+    assert rendered is not None
+    markup = "".join(markups)
+    assert (
+        markup.index("【译自英文】")
+        < markup.index("译文内容")
+        < markup.index("────────────────────")
+        < markup.index("【原文】")
+        < markup.index("Original body")
+    )
+    assert "border-left" not in markup

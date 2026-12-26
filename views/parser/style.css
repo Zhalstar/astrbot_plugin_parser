@@ -458,15 +458,13 @@ button:disabled { opacity: .55; cursor: default; }
   border-radius: var(--radius-pill); cursor: pointer;
 }
 .translation-toggle:hover { background: var(--hover-tint); }
-.translation {
-  margin-top: 6px; padding-inline-start: 12px;
-  border-inline-start: 3px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-}
-.translation-label { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.translation { margin: 0 0 8px; }
+.translation-label { color: inherit; font-size: inherit; line-height: inherit; }
 .translation > .copy, .translation > .article-markdown { margin: 4px 0 0; }
-.item > .translation { margin: 8px 0 0; }
+.translation-divider { color: var(--muted); margin: 6px 0 2px; overflow-wrap: anywhere; }
+.item > .translation { margin: 0 0 8px; }
 .comment-details .translation-toggle { margin-inline-start: auto; }
-.translation.comment-translation { margin: 6px 0 0; font-size: 14px; }
+.translation.comment-translation { margin: 0 0 6px; font-size: inherit; }
 .share-control { position: relative; display: inline-flex; }
 .share-control .icon-button { width: 32px; min-height: 32px; }
 .share-feedback {

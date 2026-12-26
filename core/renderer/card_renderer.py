@@ -557,13 +557,12 @@ class PostCardRenderer:
                             for html in render_markdown(translation.text)
                         ]
                         label = markup.translation_label(translation.source_language)
-                        if translation_mode == "translation":
-                            yield label
-                            yield from translated
-                        else:
+                        # fork.2 order: translation first, then divider and original.
+                        yield label
+                        yield from translated
+                        if translation_mode == "bilingual":
+                            yield markup.translation_divider()
                             yield from original
-                            yield label
-                            yield from translated
                 case TextContent(text=text) if text.strip():
                     content_ids.add(id(item))
                     if len(contents) > 1 or text.strip() != post.title.strip():
@@ -800,11 +799,13 @@ class PostCardRenderer:
             if body:
                 blocks.append(markup.comment_body(body))
         if translation is not None:
-            blocks.append(
-                markup.comment_translation(
-                    translation.text, translation.source_language
-                )
+            translated = markup.comment_translation(
+                translation.text, translation.source_language
             )
+            if translation_mode == "bilingual":
+                blocks = [translated, markup.translation_divider(), *blocks]
+            else:
+                blocks = [translated, *blocks]
         location = re.sub(
             r"^IP\s*属地\s*[:：]\s*", "", comment.location.strip(), flags=re.I
         )

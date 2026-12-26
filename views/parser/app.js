@@ -183,19 +183,26 @@ function translationLabel(translation) {
       // Keep the server-provided language label.
     }
   }
-  if (language === "中文" || language === "汉文") return t("mixedTranslation");
+  if (language === "中文" || language === "汉文") return `【${t("mixedTranslation")}】`;
   return language
-    ? t("translatedFrom").replace("{language}", language)
-    : t("translated");
+    ? `【${t("translatedFrom").replace("{language}", language)}】`
+    : `【${t("translated")}】`;
 }
 
-function translationBlock(translation, { markdown = false, className = "" } = {}) {
+function translationBlock(
+  translation,
+  { markdown = false, className = "", withOriginal = false } = {},
+) {
   const block = makeElement("div", className ? `translation ${className}` : "translation");
   block.append(makeElement("div", "translation-label", translationLabel(translation)));
   if (markdown && translation.html) {
     block.append(renderArticle(translation.html));
   } else {
     block.append(makeElement("div", "copy", translation.text));
+  }
+  if (withOriginal) {
+    block.append(makeElement("div", "translation-divider", "────────────────────"));
+    block.append(makeElement("div", "translation-label", t("originalLabel")));
   }
   return block;
 }
@@ -570,6 +577,7 @@ function renderComment(comment, replies = [], parent = null) {
   const content = makeElement("div", "comment-content");
   row.append(avatar, content);
   if (comment.author) content.append(makeElement("strong", "comment-author", comment.author));
+  const bodyStart = content.children.length;
 
   const details = makeElement("div", "comment-details");
   if (comment.pinned) {
@@ -667,8 +675,11 @@ function renderComment(comment, replies = [], parent = null) {
         const translations = await loadTranslations([comment.translation_key]);
         const translation = translations.get(comment.translation_key);
         if (!translation) throw new Error("translationFailed");
-        translationEl = translationBlock(translation, { className: "comment-translation" });
-        content.insertBefore(translationEl, details);
+        translationEl = translationBlock(translation, {
+          className: "comment-translation",
+          withOriginal: true,
+        });
+        content.insertBefore(translationEl, content.children[bodyStart] ?? null);
         shown = true;
         setToggleLabel(toggle, "showOriginal");
       } catch (error) {
@@ -762,8 +773,11 @@ function renderResult(data, fallbackUrl = "") {
             (child) => child.dataset.mediaIndex === String(entry.index),
           );
           if (!container) continue;
-          const block = translationBlock(translation, { markdown: entry.markdown });
-          container.append(block);
+          const block = translationBlock(translation, {
+            markdown: entry.markdown,
+            withOriginal: true,
+          });
+          container.insertBefore(block, container.firstChild);
           blocks.push(block);
         }
         if (!blocks.length) throw new Error("translationFailed");
