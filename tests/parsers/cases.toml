@@ -541,3 +541,11 @@ url = "https://www.v2ex.com/t/1246997"
 [steam.store]
 desc = "《黑神话：悟空》Steam 商店页，包含截图、预告片和玩家评测。"
 url = "https://store.steampowered.com/app/2358720/"
+
+[telegram.public_post]
+desc = "Telegram 官方公开频道帖子。"
+url = "https://t.me/telegram/1"
+
+[telegram.public_single]
+desc = "带 single 参数的公开帖子链接。"
+url = "https://t.me/s/telegram/2?single"

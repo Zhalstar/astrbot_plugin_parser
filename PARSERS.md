@@ -330,3 +330,9 @@ YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及�
 商店游戏搜索、商店页、截图、预告片和玩家评测。商店页按接口顺序保留所有有效截图和预告片，媒体按需下载。评论接口返回的推荐数和不推荐数连同评测查询范围一起保存在平台专有统计中。评论接口受限时仍保留可访问的商店信息。
 
 实现见 [steam.py](core/parsers/steam.py)。测试见 [解析与搜索](tests/parsers/test_steam.py)。
+
+## Telegram
+
+公开频道和帖子链接优先走免登录网页预览，提取正文、图片、相册和 10MB 以内视频。网页预览不可用、视频超过 10MB 或解析私密频道链接（`t.me/c/...`）时，若环境已安装 `telethon` 并配置 `api_id`、`api_hash` 与登录态（支持扫码登录保存 StringSession），自动切换到 MTProto 拉取媒体并对大文件分片并发下载；未登录时对公开超限视频保留封面和提示。
+
+实现见 [telegram](core/parsers/telegram/)。测试见 [解析](tests/parsers/test_telegram.py)。

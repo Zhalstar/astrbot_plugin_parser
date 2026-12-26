@@ -119,6 +119,8 @@ class ParserItem(ConfigNode):
     wait_timeout: int | None
     delete_after_fetch: bool | None
     nsfw: str | None
+    api_id: str | int | None
+    api_hash: str | None
 
     @property
     def name(self) -> str:
@@ -164,6 +166,7 @@ class ParserConfig(ConfigNodeContainer):
     lofter: ParserItem
     taptap: ParserItem
     coolapk: ParserItem
+    telegram: ParserItem
 
     def __init__(self, nodes: list[dict[str, Any]]):
         super().__init__(nodes, item_cls=ParserItem)
