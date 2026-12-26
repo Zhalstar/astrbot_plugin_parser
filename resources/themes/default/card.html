@@ -68,7 +68,7 @@
 
 {% macro reference(label, blocks) -%}
 <section class="repost">
-    <h2>{{ label }}</h2>
+    {%- if label %}<h2>{{ label }}</h2>{% endif -%}
     {{- blocks | join -}}
 </section>
 {%- endmacro %}

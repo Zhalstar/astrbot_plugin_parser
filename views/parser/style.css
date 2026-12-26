@@ -586,6 +586,7 @@ button:disabled { opacity: .55; cursor: default; }
 .gallery-player-unavailable { margin-bottom: 6px; }
 .repost { border-left: 2px solid var(--border); margin: 14px 0; padding: 0 0 0 14px; }
 .repost > h3 { font-size: 14px; color: var(--muted); margin: 0; }
+.repost > .result:first-child { padding-top: 0; }
 .post-stats {
   display: flex;
   align-items: center;

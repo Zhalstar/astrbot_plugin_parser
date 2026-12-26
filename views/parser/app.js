@@ -318,9 +318,12 @@ function renderMedia(index, parent, stickerText = null) {
   }
   if (item.kind === "post_reference") {
     const section = makeElement("section", "repost");
-    const title = makeElement("h3");
-    title.dataset.i18n = item.relation;
-    section.append(title, renderResult(item.post));
+    if (item.relation !== "quote") {
+      const title = makeElement("h3");
+      title.dataset.i18n = item.relation;
+      section.append(title);
+    }
+    section.append(renderResult(item.post));
     container.append(section);
     return;
   }

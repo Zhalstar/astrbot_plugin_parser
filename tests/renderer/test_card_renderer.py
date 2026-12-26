@@ -462,7 +462,8 @@ async def test_paginated_reference_keeps_nested_layout_and_reading_order(
     assert len(quoted_pages) > 1
     for document in quoted_pages:
         assert document.count('<section class="repost">') == 2
-        assert "<h2>嵌入作品</h2>" in document and "<h2>引用原帖</h2>" in document
+        headings = BeautifulSoup(document, "html.parser").select(".repost > h2")
+        assert [heading.get_text() for heading in headings] == ["嵌入作品"]
         assert document.index("Quoted paragraph") < document.index("</section>")
     combined = "".join(documents)
     assert all(combined.count(line) == 1 for line in lines)

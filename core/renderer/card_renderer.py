@@ -446,7 +446,8 @@ class PostCardRenderer:
                 continue
             match item:
                 case PostReferenceContent() if include_reference or item.is_embedded:
-                    reference = _Reference(reference_heading(item))
+                    label = "" if item.relation == "quote" else reference_heading(item)
+                    reference = _Reference(label)
                     children = self._post_blocks(
                         item.post,
                         assets,
