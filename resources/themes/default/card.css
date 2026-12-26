@@ -18,6 +18,7 @@ body { margin: 0; }
 .post-interactions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; margin-left: auto; }
 .post-interaction { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .post-interaction svg { flex: none; }
+.post-device { min-width: 0; overflow-wrap: anywhere; }
 h1 { margin: 0; font-size: 30px; line-height: 38px; font-weight: 400; }
 h2 { margin: 0; font-size: 24px; }
 .copy, .markdown pre, .comment-body, td, th, figcaption { white-space: pre-wrap; }

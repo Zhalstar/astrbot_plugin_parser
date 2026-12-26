@@ -27,9 +27,9 @@ class GiteeParser(BaseParser):
 
     platform: ClassVar[Platform] = Platform("gitee", "Gitee")
     REPOSITORY_PATTERN = (
-        r"(?<![\w.@/-])https?://gitee\.com/"
+        r"\A\s*(?<![\w.@/-])https?://gitee\.com/"
         r"(?P<repo>[A-Za-z0-9_][\w.-]{0,99}/[A-Za-z0-9_][\w.-]{0,99})"
-        r"(?:/issues/(?P<issue>I[A-Z0-9]{1,15}))?/?(?=$|[\s?#<>\])，。！？])"
+        r"(?:/issues/(?P<issue>I[A-Z0-9]{1,15}))?/?(?:[?#][^\s<>]*)?\s*\Z"
     )
 
     async def search(

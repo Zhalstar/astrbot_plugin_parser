@@ -207,6 +207,7 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
         platform,
         title="Example",
         like_count=0,
+        device="iPhone",
         author=Author("Creator", avatar=shared),
         cover=post_cover,
         contents=[
@@ -274,6 +275,7 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
         "share_count": "999+",
     }
     assert result["result"]["like_count"] == 0
+    assert result["result"]["device"] == "iPhone"
     assert result["result"]["approximate_counts"] == {}
     assert avatar["url"] == cover["url"] == original["url"] == repost["url"]
     assert avatar["url"] == "/api/v1/files/tokens/preview-token"
@@ -534,8 +536,9 @@ async def test_web_previews_original_live_photo_gallery_in_order(
     controller.config.max_size = 10
     cover_path = tmp_path / "cover.jpg"
     still_path = tmp_path / "still.jpg"
+    music_path = tmp_path / "soundtrack.mp3"
     split_paths = [tmp_path / f"clip-{index}.mp4" for index in range(2)]
-    for path in [cover_path, still_path, *split_paths]:
+    for path in [cover_path, still_path, music_path, *split_paths]:
         path.write_bytes(b"media")
 
     cover = ImageContent(MediaSource.from_path(cover_path))
@@ -546,15 +549,18 @@ async def test_web_previews_original_live_photo_gallery_in_order(
         )
         for path, duration in zip(split_paths, (2.5, 0.0), strict=True)
     ]
-    load_music = AsyncMock(
-        side_effect=AssertionError("Web previews load original clips")
-    )
     parsed = Post(
         Platform("test", "Test"),
+        cover=still,
         contents=[
+            TextContent("Before"),
             GalleryContent(
-                (clips[0], still, clips[1]), background_audio=MediaSource(load_music)
-            )
+                (clips[0], still, clips[1]),
+                background_audio=MediaSource.from_path(music_path),
+                background_start=1.25,
+            ),
+            TextContent("Between"),
+            GalleryContent((cover,)),
         ],
     )
     monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=parsed))
@@ -577,14 +583,26 @@ async def test_web_previews_original_live_photo_gallery_in_order(
     assert payload["status"] == "done"
     assert payload["error"] is None
     media = payload["media"]
-    indexes = payload["result"]["items"]
+    post = payload["result"]
+    before, gallery, between, silent_gallery = (media[index] for index in post["items"])
+    assert (before["text"], between["text"]) == ("Before", "Between")
+    assert gallery["kind"] == silent_gallery["kind"] == "gallery"
+    assert silent_gallery["soundtrack"] is None
+    assert [media[index]["name"] for index in silent_gallery["items"]] == [
+        cover_path.name
+    ]
+    soundtrack = media[gallery["soundtrack"]]
+    assert soundtrack["kind"] == "audio"
+    assert soundtrack["name"] == music_path.name
+    assert soundtrack["url"] == "/api/v1/files/tokens/preview-token"
+    assert gallery["background_start"] == 1.25
+    indexes = gallery["items"]
     expected = [split_paths[0], still_path, split_paths[1]]
     assert [media[index]["name"] for index in indexes] == [
         path.name for path in expected
     ]
-    assert len(media) == 5
+    assert post["cover"] == indexes[1]
     assert [media[index]["duration"] for index in indexes] == [2.5, None, None]
-    load_music.assert_not_called()
     cover_index = media[indexes[0]]["cover"]
     assert media[cover_index]["name"] == cover_path.name
     for index, path in zip(indexes, expected, strict=True):

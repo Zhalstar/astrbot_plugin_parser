@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from html import unescape
-from re import Match, compile
+from re import Match, compile, search
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -26,12 +26,26 @@ from ...models import (
     TextContent,
     VideoContent,
 )
-from ...utils.comments import catalog_comment_body, parse_comment_count
+from ...utils.comments import (
+    catalog_comment_body,
+    parse_comment_count,
+    parse_comment_id,
+)
 from ...utils.cookie import CookieJar
 from ..base import BaseParser, handle
 from .api import QZoneApiClient
 from .media import upgrade_post_media
 from .share_page import extract_post
+
+
+def _merge_comment_metadata(comment: Comment, other: Comment) -> Comment:
+    return replace(
+        comment,
+        source_id=comment.source_id or other.source_id,
+        reply_name=comment.reply_name or other.reply_name,
+        pinned=comment.pinned or other.pinned,
+        device=comment.device or other.device,
+    )
 
 
 class QZoneParser(BaseParser):
@@ -40,6 +54,10 @@ class QZoneParser(BaseParser):
     platform: ClassVar[Platform] = Platform(name="qzone", display_name="QQ空间")
     COMMENT_STICKER_HOST = "qzonestyle.gtimg.cn"
     COMMENT_STICKER_PATTERN = compile(r"\[em\](e[0-9]+)\[/em\]")
+    COMMENT_MENTION_PATTERN = compile(
+        r"@\{uin:\s*[0-9]+\s*,\s*nick:\s*(?P<nick>[^{}\r\n]+?)"
+        r"(?P<flags>(?:\s*,\s*(?:who|auto):\s*[0-9]+)*)\}[ \t]*"
+    )
     extract_post = staticmethod(extract_post)
 
     def __init__(self, config: PluginConfig):
@@ -181,11 +199,13 @@ class QZoneParser(BaseParser):
             if (comment := self._read_comment(row, sticker_sources)) is not None
         ]
         comment_count = post.comment_count
-        limit = self.cfg.collection.max_comments
-        expected = limit if comment_count is None else min(limit, comment_count)
-        if len(comments) < expected and api.available:
-            detail = await api.get_post_detail(host_uin=host_uin, tid=cell_id)
-            if detail and isinstance(rows := detail.get("commentlist"), list):
+        detail = await api.get_post_detail(host_uin=host_uin, tid=cell_id) or {}
+        source = detail.get("source_name")
+        device = unescape(source).strip() if isinstance(source, str) else ""
+        if self.cfg.collection.max_comments > 0:
+            if (total := parse_comment_count(detail.get("cmtnum"))) is not None:
+                comment_count = total
+            if isinstance(rows := detail.get("commentlist"), list):
                 positions = {
                     (comment.author, comment.timestamp, comment.text): index
                     for index, comment in enumerate(comments)
@@ -201,11 +221,17 @@ class QZoneParser(BaseParser):
                     original = comments[index]
                     replies = {
                         (reply.author, reply.timestamp, reply.text): reply
-                        for reply in (*original.replies, *comment.replies)
+                        for reply in original.replies
                     }
-                    comments[index] = replace(original, replies=tuple(replies.values()))
-                if (total := parse_comment_count(detail.get("cmtnum"))) is not None:
-                    comment_count = total
+                    for reply in comment.replies:
+                        reply_key = (reply.author, reply.timestamp, reply.text)
+                        if previous := replies.get(reply_key):
+                            reply = _merge_comment_metadata(reply, previous)
+                        replies[reply_key] = reply
+                    comments[index] = replace(
+                        _merge_comment_metadata(original, comment),
+                        replies=tuple(replies.values()),
+                    )
         if text:
             contents.insert(0, TextContent(text))
         return Post(
@@ -217,6 +243,8 @@ class QZoneParser(BaseParser):
             extra=extra,
             comments=comments,
             comment_count=comment_count,
+            view_count=post.view_count,
+            device=device,
         )
 
     def _read_comment(
@@ -224,13 +252,29 @@ class QZoneParser(BaseParser):
         row: object,
         sticker_sources: dict[str, MediaSource],
         *,
-        include_replies: bool = True,
+        is_reply: bool = False,
     ) -> Comment | None:
         match row:
             case {"content": str(content)} if text := unescape(content).strip():
                 pass
             case _:
                 return None
+        reply_name = ""
+        if is_reply:
+            target = row.get("target")
+            if isinstance(target, dict) and isinstance(
+                nickname := target.get("nickname"), str
+            ):
+                reply_name = unescape(nickname).strip()
+            if (
+                not reply_name
+                and (mention := self.COMMENT_MENTION_PATTERN.match(text))
+                and search(r",\s*auto:\s*1(?:\s*,|\s*$)", mention["flags"])
+            ):
+                reply_name = mention["nick"].strip()
+        text = self.COMMENT_MENTION_PATTERN.sub(
+            lambda mention: f"@{mention['nick'].strip()} ", text
+        ).strip()
         user = row.get("user")
         user = user if isinstance(user, dict) else {}
         uin = parse_comment_count(user.get("uin")) or parse_comment_count(
@@ -238,12 +282,16 @@ class QZoneParser(BaseParser):
         )
         author = user.get("nickname") or row.get("name") or uin
         replies = row.get("replys") or row.get("list_3")
+        source = row.get("source_name")
         sticker_urls = {
             match[0]: f"https://{self.COMMENT_STICKER_HOST}/qzone/em/{match[1]}.png"
             for match in self.COMMENT_STICKER_PATTERN.finditer(text)
         }
         return Comment(
             author=unescape(str(author or "QQ空间用户")),
+            source_id=parse_comment_id(row.get("replyid" if is_reply else "commentid"))
+            or parse_comment_id(row.get("tid")),
+            reply_name=reply_name,
             contents=catalog_comment_body(
                 text,
                 sticker_urls.keys(),
@@ -254,6 +302,8 @@ class QZoneParser(BaseParser):
             timestamp=parse_comment_count(row.get("date") or row.get("create_time")),
             like_count=parse_comment_count(row.get("likeNum")),
             reply_count=parse_comment_count(row.get("replynum")),
+            pinned=row.get("isStickTop") in (True, 1, "1"),
+            device=unescape(source).strip() if isinstance(source, str) else "",
             avatar=self.downloader.download(
                 f"https://q4.qlogo.cn/headimg_dl?dst_uin={uin}&spec=640",
                 default_suffix=".jpg",
@@ -263,14 +313,10 @@ class QZoneParser(BaseParser):
             replies=tuple(
                 reply
                 for child in replies
-                if (
-                    reply := self._read_comment(
-                        child, sticker_sources, include_replies=False
-                    )
-                )
+                if (reply := self._read_comment(child, sticker_sources, is_reply=True))
                 is not None
             )
-            if include_replies and isinstance(replies, list)
+            if not is_reply and isinstance(replies, list)
             else (),
         )
 

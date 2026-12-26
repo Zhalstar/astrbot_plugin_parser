@@ -29,8 +29,9 @@
 <div class="meta">{{ text }}</div>
 {%- endmacro %}
 
-{% macro post_stats(views, counts, view_label) -%}
+{% macro post_stats(views, counts, view_label, device="") -%}
 <div class="meta post-stats">
+    {%- if counts %}
     <span class="post-interaction post-views" title="{{ view_label }}">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
@@ -38,6 +39,9 @@
         </svg>
         {%- if views %}<span>{{ views }}</span>{% endif %}
     </span>
+    {%- endif %}
+    {%- if device %}<span class="post-device">{{ device }}</span>{% endif %}
+    {%- if counts %}
     <div class="post-interactions">
     {%- set labels = {"like_count": "赞", "favorite_count": "收藏", "share_count": "分享"} -%}
     {%- for field, count in counts %}
@@ -56,6 +60,7 @@
     </span>
     {%- endfor %}
     </div>
+    {%- endif %}
 </div>
 {%- endmacro %}
 

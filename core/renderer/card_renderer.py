@@ -569,11 +569,13 @@ class PostCardRenderer:
             ("favorite_count", post.favorite_count),
             ("share_count", post.share_count),
         )
-        if (
+        has_counts = (
             post.view_count is not None
-            or labels
+            or bool(labels)
             or any(count is not None for _, count in counts)
-        ):
+        )
+        device = post.device.strip()
+        if has_counts or device:
             views = (
                 format_compact_count(post.view_count) or f"{post.view_count:,}"
                 if post.view_count
@@ -586,10 +588,10 @@ class PostCardRenderer:
                     if count == 0
                     else format_compact_count(count) or labels.get(field, count),
                 )
-                for field, count in counts
+                for field, count in (counts if has_counts else ())
             ]
             view_label = "播放量" if standalone_video else "浏览量"
-            yield markup.post_stats(views, interactions, view_label)
+            yield markup.post_stats(views, interactions, view_label, device)
         yield from self._comment_blocks(post, assets, markup)
 
     def _comment_blocks(
@@ -666,7 +668,7 @@ class PostCardRenderer:
         name = comment.author
         if target := reply_display_name(comment, parent):
             name += f" 回复 {target}"
-        likes = str(comment.like_count) if comment.like_count is not None else ""
+        likes = str(comment.like_count) if comment.like_count else ""
         return markup.comment(
             name,
             avatar.key if avatar else "",

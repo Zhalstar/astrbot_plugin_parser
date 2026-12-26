@@ -381,6 +381,8 @@ def serialize_post(
         "duration": post.duration,
         "view_count": post.view_count,
     }
+    if post.device:
+        response["device"] = post.device
     if galleries:
         response["galleries"] = galleries
     if post.comments or post.comment_count is not None:

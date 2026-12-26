@@ -51,6 +51,7 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
         Platform("bilibili", "Bilibili"),
         timestamp=1700000000,
         view_count=45_678,
+        device="iPhone & QQ",
         like_count=12_000,
         favorite_count=10_000,
         share_count=10_500,
@@ -101,6 +102,7 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
                     Comment(
                         "Bob",
                         like_count=0,
+                        reply_count=0,
                         contents=(
                             ImageContent(MediaSource.from_path(sticker_path)),
                             ImageContent(MediaSource.from_path(sticker_path)),
@@ -152,6 +154,7 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
         "<span>999+</span>",
         "Final paragraph",
         "<span>4.6w</span>",
+        '<span class="post-device">iPhone &amp; QQ</span>',
         "<span>1.2w</span>",
         "<span>1.0w</span>",
         "<span>1.1w</span>",
@@ -162,7 +165,8 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
     assert "1234 条评论" not in markup
     assert "四川 OnePlus PLU110 作者赞过 作者回复过 2345条回复" in markup
     assert '<span class="heart">♡</span>3456' in markup
-    assert '<span class="heart">♡</span>0' in markup
+    assert '<span class="heart">♡</span>0' not in markup
+    assert "0条回复" not in markup
     assert "Before " in markup and " after" in markup
     assert markup.count('class="comment reply"') == 3
     assert '<div class="name">First reply</div>' in markup

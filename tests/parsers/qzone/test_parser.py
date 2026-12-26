@@ -130,6 +130,7 @@ async def test_mixed_post_preserves_media_order(
                 )
             )
         )
+        responses.append(response(html='{"code":0}'))
     http.get.side_effect = responses
 
     result = await parser.parse(*parser.search_url(SHARE_URL))
@@ -151,6 +152,7 @@ async def test_public_post_extracts_text_and_photo(
     has_onebot, make_parser, http, response, downloader
 ):
     parser = make_parser(QZoneParser)
+    parser.cfg.collection.max_comments = 0
     photo = "https://cdn.example/photo.jpg"
     original = "https://example.qpic.cn/original.jpg"
     cookies = "uin=o12345; p_skey=onebot-key"
@@ -163,9 +165,11 @@ async def test_public_post_extracts_text_and_photo(
             platform_insts=[platform] if has_onebot else []
         )
     )
+    payload = {"data": {"cell_visitor": {"view_count": 368}}}
     responses = [
         response(
             html=f"""
+            <script>var FrontPage = {{data: {json.dumps(payload)}}};</script>
             <div class="feed" data-hook="info-detail" data-params="abc__1700000000">
                 <div class="feed-hd"><span class="username">Alice</span></div>
                 <div class="feed-bd">
@@ -193,6 +197,17 @@ async def test_public_post_extracts_text_and_photo(
                 )
             )
         )
+        responses.append(
+            response(
+                html=json.dumps(
+                    {
+                        "code": 0,
+                        "source_name": "  iPhone &amp; QQ  ",
+                        "commentlist": [{"name": "Reader", "content": "Comment"}],
+                    }
+                )
+            )
+        )
     http.get.side_effect = responses
 
     result = await parser.parse(*parser.search_url(SHARE_URL))
@@ -201,6 +216,9 @@ async def test_public_post_extracts_text_and_photo(
     assert result.author and result.author.name == "Alice"
     assert body_text(result) == "Public update"
     assert result.timestamp == 1700000000
+    assert result.view_count == 368
+    assert result.device == ("iPhone & QQ" if has_onebot else "")
+    assert result.comments == []
     assert len(contents_of_type(result, ImageContent)) == 1
     assert download_calls(downloader, ".jpg")[-1].args == (
         (original if has_onebot else photo),
@@ -235,14 +253,18 @@ async def test_share_page_comments_are_available_without_onebot(
                 "iRealCount": 2,
                 "comments": [
                     {
+                        "commentid": "10",
                         "user": {"nickname": "Alice", "uin": 12345},
                         "content": "First &amp; best [em]e400843[/em]🧐[em]e400869[/em]",
                         "date": 1700000001,
                         "likeNum": 2,
                         "replynum": 1,
+                        "isStickTop": True,
                         "replys": [
                             {
+                                "replyid": "11",
                                 "user": {"nickname": "Bob", "uin": "67890"},
+                                "target": {"nickname": "Alice", "uin": 12345},
                                 "content": "[em]e400843[/em]🥳[em]bad[/em]",
                             }
                         ],
@@ -275,8 +297,11 @@ async def test_share_page_comments_are_available_without_onebot(
     )
     assert comment.like_count == 2
     assert comment.reply_count == 1
+    assert comment.source_id == "10"
+    assert comment.pinned
     (reply,) = comment.replies
     assert (reply.author, reply.text) == ("Bob", "[em]e400843[/em]🥳[em]bad[/em]")
+    assert (reply.source_id, reply.reply_name, reply.reply_id) == ("11", "Alice", None)
     intro, first, emoji, second = comment.contents
     assert isinstance(intro, TextContent) and intro.text == "First & best "
     assert isinstance(first, StickerContent) and first.alt == "[em]e400843[/em]"
@@ -330,24 +355,36 @@ async def test_comments_use_onebot_session_and_keep_public_post(
         else SHARE_URL
     )
     photo = "https://cdn.example/photo.jpg"
+    reply_content = (
+        "@{uin:12345,nick:饰乐,who:1,auto:1}111, 测试二级评论 "
+        "@{uin:67890,nick:Alice, Jr.,auto:1}  {keep} [em]e401184[/em]"
+    )
     payload = {
         "code": 0,
         "uin": int(host_uin),
         "tid": "another-post" if detail_result == "wrong_post" else tid,
+        "source_name": "iPhone",
         "cmtnum": 2,
         "commentlist": [
             {
+                "tid": 20,
                 "name": "Alice",
                 "content": "First &amp; best",
                 "create_time": 1700000001,
-                "list_3": [{"name": "Bob", "content": "Agreed [em]e401184[/em]"}],
+                "list_3": [
+                    {
+                        "tid": None if detail_result == "partial" else 21,
+                        "name": "Bob",
+                        "content": reply_content,
+                        "source_name": " Android &amp; QQ ",
+                    }
+                ],
             },
             {"name": "Charlie", "content": "Second"},
         ],
     }
     public_comments = ""
     if detail_result == "partial":
-        parser.cfg.collection.max_comments = 3
         preview = {
             "data": {
                 "cell_comment": {
@@ -358,7 +395,14 @@ async def test_comments_use_onebot_session_and_keep_public_post(
                             "name": "Alice",
                             "content": "First &amp; best",
                             "date": 1700000001,
-                            "replys": [{"name": "Eva", "content": "Preview reply"}],
+                            "replys": [
+                                {"name": "Eva", "content": "Preview reply"},
+                                {
+                                    "name": "Bob",
+                                    "replyid": "21",
+                                    "content": reply_content,
+                                },
+                            ],
                         },
                     ],
                 }
@@ -399,6 +443,9 @@ async def test_comments_use_onebot_session_and_keep_public_post(
     assert detail_request.kwargs["headers"]["Cookie"] == cookies
     assert body_text(result) == "Public update"
     assert len(contents_of_type(result, ImageContent)) == 1
+    assert result.device == (
+        "iPhone" if detail_result in {"comments", "partial"} else ""
+    )
     if detail_result == "partial":
         assert result.comment_count == 2
         assert [comment.author for comment in result.comments] == [
@@ -406,7 +453,19 @@ async def test_comments_use_onebot_session_and_keep_public_post(
             "Alice",
             "Charlie",
         ]
-        assert [reply.author for reply in result.comments[1].replies] == ["Eva", "Bob"]
+        comment = result.comments[1]
+        assert comment.source_id == "20"
+        preview_reply, detail_reply = comment.replies
+        assert (preview_reply.author, detail_reply.author) == ("Eva", "Bob")
+        assert (
+            detail_reply.source_id,
+            detail_reply.reply_name,
+            detail_reply.device,
+        ) == (
+            "21",
+            "饰乐",
+            "Android & QQ",
+        )
     elif detail_result == "comments":
         assert result.comment_count == 2
         comment, second = result.comments
@@ -416,8 +475,18 @@ async def test_comments_use_onebot_session_and_keep_public_post(
             "First & best",
             1700000001,
         )
+        assert comment.source_id == "20"
         (reply,) = comment.replies
-        assert (reply.author, reply.text) == ("Bob", "Agreed [em]e401184[/em]")
+        assert (reply.author, reply.text) == (
+            "Bob",
+            "@饰乐 111, 测试二级评论 @Alice, Jr. {keep} [em]e401184[/em]",
+        )
+        assert (reply.source_id, reply.reply_name, reply.reply_id) == (
+            "21",
+            "饰乐",
+            None,
+        )
+        assert reply.device == "Android & QQ"
         assert isinstance(reply.contents[1], StickerContent)
     else:
         assert result.comments == []

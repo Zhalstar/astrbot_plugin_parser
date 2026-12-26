@@ -41,6 +41,7 @@ from .models import (
     Comment,
     CommentThread,
     FileContent,
+    GalleryContent,
     ImageContent,
     LinkContent,
     LivePhotoContent,
@@ -887,7 +888,39 @@ class WebController:
 
             indexes = []
             cover_index = None
-            for content in iter_content_items(post.contents or ()):
+            for content in post.contents or ():
+                if isinstance(content, GalleryContent):
+                    if not content.items:
+                        continue
+                    entries = []
+                    for entry in content.items:
+                        index = add_content_media(entry)
+                        entries.append(index)
+                        if (
+                            cover_index is None
+                            and isinstance(entry, ImageContent)
+                            and post.cover is not None
+                            and entry.source is post.cover.source
+                        ):
+                            cover_index = index
+                    soundtrack = content.background_audio
+                    indexes.append(
+                        add_item(
+                            WebItem(
+                                "gallery",
+                                {
+                                    "items": entries,
+                                    "soundtrack": add_item(WebItem("audio"), soundtrack)
+                                    if soundtrack is not None
+                                    else None,
+                                    "background_start": content.background_start
+                                    if isfinite(content.background_start)
+                                    else 0.0,
+                                },
+                            )
+                        )
+                    )
+                    continue
                 if isinstance(content, PostReferenceContent):
                     if include_reference or content.is_embedded:
                         referenced = serialize_preview(
@@ -980,6 +1013,7 @@ class WebController:
                 "comment_state": comment_state,
                 "comment_count": post.comment_count,
                 "comment_preview_limit": max(0, self.config.collection.max_comments),
+                "device": post.device,
                 # The WebUI formats these metrics from their numeric values.
                 "view_count": post.view_count,
                 "like_count": post.like_count,
