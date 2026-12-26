@@ -26,9 +26,9 @@ class GitLabParser(BaseParser):
     PROJECTS_API = "https://gitlab.com/api/v4/projects"
     SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
     PROJECT_PATTERN = (
-        rf"(?<![\w.@/-])https?://gitlab\.com/(?P<project>{SEGMENT}(?:/{SEGMENT}){{1,19}})"
+        rf"\A\s*(?<![\w.@/-])https?://gitlab\.com/(?P<project>{SEGMENT}(?:/{SEGMENT}){{1,19}})"
         r"(?:/-/(?P<kind>issues|work_items)/(?P<iid>[1-9]\d{0,18}))?/?"
-        r"(?=$|[\s?#<>\])，。！？])"
+        r"(?:[?#][^\s<>]*)?\s*\Z"
     )
 
     async def search(

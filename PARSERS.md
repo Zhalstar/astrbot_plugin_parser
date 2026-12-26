@@ -273,6 +273,8 @@ Discourse 主题首帖和随主题返回的跟帖。首帖 HTML 转成 Markdown�
 
 公开仓库搜索和仓库主页预览。候选只保留仓库标识、完整仓库名和链接。解析主页时读取 GitHub 生成的 Open Graph 预览图，智能发送直接发送这张图。
 
+GitHub、Gitee 和 GitLab 仅匹配单独发送的链接，支持查询参数和锚点。
+
 实现见 [github.py](core/parsers/github.py)。测试见 [仓库解析与搜索](tests/parsers/test_github.py)。
 
 ## Gitee

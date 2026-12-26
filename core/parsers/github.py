@@ -20,8 +20,8 @@ class GitHubParser(BaseParser):
 
     platform: ClassVar[Platform] = Platform("github", "GitHub")
     REPOSITORY_PATTERN = (
-        r"(?<![\w.@/-])https://github\.com/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/"
-        r"(?P<repo>[A-Za-z0-9_.-]{1,100})/?(?=$|[\s?#<>\])，。！？])"
+        r"\A\s*(?<![\w.@/-])https://github\.com/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/"
+        r"(?P<repo>[A-Za-z0-9_.-]{1,100})/?(?:[?#][^\s<>]*)?\s*\Z"
     )
 
     def __init__(self, config: PluginConfig):
