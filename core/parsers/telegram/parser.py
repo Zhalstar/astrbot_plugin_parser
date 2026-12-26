@@ -576,7 +576,8 @@ class TelegramParser(BaseParser):
                     await asyncio.sleep(0.5 * (attempt + 1))
             return b""
 
-        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+        fd = os.open(partial, flags, 0o644)
         try:
             os.ftruncate(fd, size)
 

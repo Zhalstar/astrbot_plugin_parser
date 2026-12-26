@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -20,6 +21,27 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     VideoContent,
 )
 from data.plugins.astrbot_plugin_parser.core.parsers.telegram import TelegramParser
+
+
+@pytest.fixture(autouse=True)
+def _isolate_telethon(monkeypatch):
+    """Keep offline tests independent of the optional Telethon install."""
+    try:
+        import telethon.errors  # noqa: F401
+    except ImportError:
+        errors = ModuleType("telethon.errors")
+
+        class FloodWaitError(Exception):
+            def __init__(self, request=None, capture=0):
+                super().__init__(f"A wait of {capture} seconds is required")
+                self.seconds = int(capture)
+
+        errors.FloodWaitError = FloodWaitError
+        package = ModuleType("telethon")
+        package.__path__ = []
+        package.errors = errors
+        monkeypatch.setitem(sys.modules, "telethon", package)
+        monkeypatch.setitem(sys.modules, "telethon.errors", errors)
 
 
 SINGLE_PHOTO_HTML = """
@@ -250,7 +272,7 @@ async def test_telegram_telethon_album_and_single_flag(make_parser_config):
 
 
 def test_ensure_telethon_cryptg_attaches_module(monkeypatch):
-    pytest.importorskip("telethon")
+    pytest.importorskip("telethon.crypto")
     pytest.importorskip("cryptg")
     from telethon.crypto import aes as telethon_aes
     from data.plugins.astrbot_plugin_parser.core.parsers.telegram import client as tg_client
@@ -448,5 +470,41 @@ async def test_telegram_edge_cases_and_mixed_album(make_parser_config):
             parse_telethon_proxy("http://127.0.0.1:notaport")
         with pytest.raises(ValueError):
             parse_telethon_proxy("ftp://127.0.0.1:1080")
+    finally:
+        await parser._resources.aclose()
+
+
+@pytest.mark.asyncio
+async def test_telegram_parallel_download_retries_flood_wait_byte_exact(
+    make_parser_config,
+):
+    from telethon.errors import FloodWaitError
+
+    from data.plugins.astrbot_plugin_parser.core.parsers.telegram import parser as tg_mod
+
+    parser = _make_tg_parser(make_parser_config)
+    try:
+        size = 2 * tg_mod._PART_SIZE + 10
+        blob = (b"ab\ncd\r\n" * (size // 7 + 1))[:size]
+        flooded: set[int] = set()
+
+        async def iter_download(media, *, offset, limit, request_size):
+            if offset == tg_mod._PART_SIZE and offset not in flooded:
+                flooded.add(offset)
+                raise FloodWaitError(request=None, capture=0)
+            yield blob[offset : offset + request_size]
+
+        fake_msg = SimpleNamespace(id=3, media="MEDIA", document=SimpleNamespace(size=size))
+        fake_client = SimpleNamespace(
+            iter_download=iter_download, download_media=AsyncMock()
+        )
+        parser.cfg.max_size = 50 * 1024 * 1024
+        source = parser._telethon_download_source(
+            client=fake_client, msg=fake_msg, cache_name="tg_flood.bin", max_size=size
+        )
+        path = await source.get_path()
+        assert flooded == {tg_mod._PART_SIZE}
+        assert path.read_bytes() == blob
+        fake_client.download_media.assert_not_awaited()
     finally:
         await parser._resources.aclose()
