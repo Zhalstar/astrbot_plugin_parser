@@ -90,16 +90,16 @@ _PUBLIC_POST_RE = (
     r"(?<![\w.@/%=-])(?:https?://)?(?:t\.me|telegram\.me|telegram\.dog)/"
     r"(?:s/)?(?P<channel>[A-Za-z][A-Za-z0-9_]{3,31})/"
     r"(?P<msg_id>[1-9][0-9]{0,12})"
-    r"(?:/?(?:\?(?P<query>[^\s<>\"'\])，。！？；、#]*))?)"
-    r"(?=$|[\s<>\"'\])，。！？；、#])"
+    r"(?:/?(?:\?(?P<query>[^\s<>\"'\]).,!?:;，。！？；、#]*))?)"
+    r"(?=$|[\s<>\"'\]).,!?:;，。！？；、#])"
 )
 
 _PRIVATE_POST_RE = (
     r"(?<![\w.@/%=-])(?:https?://)?(?:t\.me|telegram\.me|telegram\.dog)/"
     r"c/(?P<chat_id>[1-9][0-9]{0,18})/"
     r"(?P<msg_id>[1-9][0-9]{0,12})"
-    r"(?:/?(?:\?(?P<query>[^\s<>\"'\])，。！？；、#]*))?)"
-    r"(?=$|[\s<>\"'\])，。！？；、#])"
+    r"(?:/?(?:\?(?P<query>[^\s<>\"'\]).,!?:;，。！？；、#]*))?)"
+    r"(?=$|[\s<>\"'\]).,!?:;，。！？；、#])"
 )
 
 _BG_URL_RE = re.compile(r"url\(\s*['\"]?(https?://[^'\")\s]+)['\"]?\s*\)", re.IGNORECASE)
@@ -169,6 +169,30 @@ def _has_single_flag(query: str | None) -> bool:
         return False
     params = parse_qs(query, keep_blank_values=True)
     return "single" in params
+
+
+def _group_media_items(items: list[Content]) -> list[Content]:
+    """Preserve item order while grouping adjacent ImageContent runs into GalleryContent."""
+    grouped: list[Content] = []
+    image_run: list[ImageContent] = []
+
+    def flush_images() -> None:
+        if not image_run:
+            return
+        if len(image_run) == 1:
+            grouped.append(image_run[0])
+        else:
+            grouped.append(GalleryContent(tuple(image_run)))
+        image_run.clear()
+
+    for item in items:
+        if isinstance(item, ImageContent):
+            image_run.append(item)
+        else:
+            flush_images()
+            grouped.append(item)
+    flush_images()
+    return grouped
 
 
 def _guess_doc_suffix(doc: Any, default: str) -> str:
@@ -311,41 +335,55 @@ class TelegramParser(BaseParser):
         if body_text:
             contents.append(TextContent(body_text))
 
-        images: list[ImageContent] = []
-        videos: list[VideoContent] = []
+        ordered_media: list[Content] = []
+        has_videos = False
         video_thumb_url: str | None = None
         video_duration = 0.0
         needs_telethon = False
 
-        for player in soup.select(
-            ".tgme_widget_message_video_player, .tgme_widget_message_roundvideo_player"
+        for el in soup.select(
+            ".tgme_widget_message_video_player, "
+            ".tgme_widget_message_roundvideo_player, "
+            "a.tgme_widget_message_photo_wrap"
         ):
-            thumb = _extract_bg_url(
-                player.select_one(".tgme_widget_message_video_thumb")
-            )
+            classes = set(el.get("class") or [])
+            if "tgme_widget_message_photo_wrap" in classes:
+                img_url = _extract_bg_url(el)
+                if img_url:
+                    ordered_media.append(
+                        ImageContent(
+                            self.downloader.download(
+                                img_url, default_suffix=".jpg", headers=_WEB_HEADERS
+                            )
+                        )
+                    )
+                continue
+
+            thumb = _extract_bg_url(el.select_one(".tgme_widget_message_video_thumb"))
             if thumb and video_thumb_url is None:
                 video_thumb_url = thumb
-            dur_el = player.select_one(
+            dur_el = el.select_one(
                 ".message_video_duration, .tgme_widget_message_roundvideo_duration"
             )
             dur = _parse_duration(dur_el.get_text(strip=True) if dur_el else None)
             if dur > 0 and video_duration == 0.0:
                 video_duration = dur
 
-            video_tag = player.select_one("video[src]")
+            video_tag = el.select_one("video[src]")
             src = str(video_tag.get("src") or "").strip() if video_tag else ""
             if src and is_trusted_https_url(src, _MEDIA_HOSTS):
-                classes = set(player.get("class") or [])
+                has_videos = True
                 is_gif = "js-message_gif" in classes or (
                     video_tag is not None
                     and video_tag.has_attr("loop")
                     and dur == 0.0
                 )
-                videos.append(
+                raw_source = self.downloader.download(
+                    src, default_suffix=".mp4", headers=_WEB_HEADERS
+                )
+                ordered_media.append(
                     VideoContent(
-                        self.downloader.download(
-                            src, default_suffix=".mp4", headers=_WEB_HEADERS
-                        ),
+                        self._bounded_duration_source(raw_source, duration=dur),
                         cover=self.downloader.download(
                             thumb, default_suffix=".jpg", headers=_WEB_HEADERS
                         )
@@ -359,7 +397,7 @@ class TelegramParser(BaseParser):
                 needs_telethon = True
 
         # Check orphan video_thumb outside standard player wrappers
-        if not videos and video_thumb_url is None:
+        if not has_videos and video_thumb_url is None:
             orphan_thumb = _extract_bg_url(
                 soup.select_one(".tgme_widget_message_video_thumb")
             )
@@ -371,33 +409,11 @@ class TelegramParser(BaseParser):
                 )
                 needs_telethon = True
 
-        for photo_wrap in soup.select("a.tgme_widget_message_photo_wrap"):
-            img_url = _extract_bg_url(photo_wrap)
-            if img_url:
-                images.append(
-                    ImageContent(
-                        self.downloader.download(
-                            img_url, default_suffix=".jpg", headers=_WEB_HEADERS
-                        )
-                    )
-                )
-
         if not_supported_text:
             needs_telethon = True
 
-        # Assemble media contents
-        if videos and not images:
-            contents.extend(videos)
-        elif images and not videos:
-            if len(images) == 1:
-                contents.append(images[0])
-            else:
-                contents.append(GalleryContent(tuple(images)))
-        elif videos and images:
-            contents.extend(videos)
-            contents.append(
-                GalleryContent(tuple(images)) if len(images) > 1 else images[0]
-            )
+        if ordered_media:
+            contents.extend(_group_media_items(ordered_media))
         elif video_thumb_url:
             # Fallback preview when video is too big for web embed
             contents.append(
@@ -466,7 +482,7 @@ class TelegramParser(BaseParser):
         try:
             tg_post = await self._parse_via_telethon(
                 entity_ref=channel,
-                scope=channel,
+                scope=f"pub_{channel}",
                 msg_id=msg_id,
                 url=url,
                 single=single,
@@ -570,13 +586,47 @@ class TelegramParser(BaseParser):
                     data = await fetch(offset)
                     if len(data) != min(_PART_SIZE, size - offset):
                         raise ParseException("Telegram 分片长度异常")
-                    os.pwrite(fd, data, offset)
+                    if hasattr(os, "pwrite"):
+                        os.pwrite(fd, data, offset)
+                    else:
+                        os.lseek(fd, offset, os.SEEK_SET)
+                        os.write(fd, data)
 
             async with asyncio.TaskGroup() as group:
                 for _ in range(min(_PARALLEL_WORKERS, parts)):
                     group.create_task(worker())
         finally:
             os.close(fd)
+
+    def _bounded_duration_source(
+        self, source: MediaSource, *, duration: float
+    ) -> MediaSource:
+        if duration <= 0:
+            return source
+
+        async def load() -> Path:
+            if duration > self.cfg.max_duration:
+                raise DurationLimitException
+            return await source.get_path()
+
+        return MediaSource(
+            load,
+            url=source.url,
+            filename=source.download_filename or "",
+        )
+
+    async def _resolve_entity(self, client: Any, entity_ref: str | int) -> Any:
+        """Resolve channel/chat entity; refresh dialogs if private channel hash is missing."""
+        try:
+            return await client.get_entity(entity_ref)
+        except ValueError:
+            if not isinstance(entity_ref, int):
+                raise
+            get_dialogs = getattr(client, "get_dialogs", None)
+            if get_dialogs is None:
+                raise
+            await get_dialogs()
+            return await client.get_entity(entity_ref)
 
     def _telethon_download_source(
         self,
@@ -595,8 +645,20 @@ class TelegramParser(BaseParser):
                 raise DurationLimitException
             if max_size is not None and max_size > self.cfg.max_size:
                 raise SizeLimitException
-            if target.is_file() and target.stat().st_size > 0:
-                return target
+            if target.is_file():
+                cached_size = target.stat().st_size
+                if cached_size > self.cfg.max_size:
+                    raise SizeLimitException
+                if cached_size > 0:
+                    return target
+
+            active_client = client
+            is_connected = getattr(active_client, "is_connected", None)
+            if callable(is_connected) and not is_connected():
+                refreshed = await self.tg_pool.get_client()
+                if refreshed is not None:
+                    active_client = refreshed
+
             target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_name(f".{uuid4().hex}.part{target.suffix}")
             try:
@@ -611,7 +673,9 @@ class TelegramParser(BaseParser):
                     and getattr(msg, "document", None) is not None
                 ):
                     try:
-                        await self._parallel_download(client, msg, partial, max_size)
+                        await self._parallel_download(
+                            active_client, msg, partial, max_size
+                        )
                         downloaded = str(partial)
                     except asyncio.CancelledError:
                         raise
@@ -623,7 +687,7 @@ class TelegramParser(BaseParser):
                         with suppress(OSError):
                             partial.unlink(missing_ok=True)
                 if downloaded is None:
-                    downloaded = await client.download_media(msg, **kwargs)
+                    downloaded = await active_client.download_media(msg, **kwargs)
                 if not downloaded or not partial.is_file() or partial.stat().st_size == 0:
                     raise ParseException("Telegram 媒体下载为空")
                 if partial.stat().st_size > self.cfg.max_size:
@@ -651,7 +715,7 @@ class TelegramParser(BaseParser):
         if client is None:
             return None
 
-        entity = await client.get_entity(entity_ref)
+        entity = await self._resolve_entity(client, entity_ref)
         target_msg = await client.get_messages(entity, ids=msg_id)
         if target_msg is None:
             raise ContentUnavailableError("未找到该 Telegram 消息或无权限访问")
@@ -701,18 +765,19 @@ class TelegramParser(BaseParser):
         if body_text:
             contents.append(TextContent(body_text))
 
-        media_items: list[Content] = []
-        photo_items: list[ImageContent] = []
+        ordered_media: list[Content] = []
         first_duration: float = 0.0
 
         for m in messages:
-            if getattr(m, "photo", None) is not None:
-                photo_items.append(
+            photo_obj = getattr(m, "photo", None)
+            if photo_obj is not None:
+                media_tag = f"_{photo_obj.id}" if getattr(photo_obj, "id", None) else ""
+                ordered_media.append(
                     ImageContent(
                         self._telethon_download_source(
                             client=client,
                             msg=m,
-                            cache_name=f"tg_{scope}_{m.id}.jpg",
+                            cache_name=f"tg_{scope}_{m.id}{media_tag}.jpg",
                         )
                     )
                 )
@@ -724,6 +789,8 @@ class TelegramParser(BaseParser):
             mime = str(getattr(doc, "mime_type", None) or "").lower()
             attrs = getattr(doc, "attributes", None) or ()
             doc_size = getattr(doc, "size", None)
+            doc_id = getattr(doc, "id", None)
+            media_tag = f"_{doc_id}" if doc_id else ""
 
             video_attr = next(
                 (a for a in attrs if type(a).__name__ == "DocumentAttributeVideo"),
@@ -759,16 +826,16 @@ class TelegramParser(BaseParser):
                     cover = self._telethon_download_source(
                         client=client,
                         msg=m,
-                        cache_name=f"tg_{scope}_{m.id}_thumb.jpg",
+                        cache_name=f"tg_{scope}_{m.id}{media_tag}_thumb.jpg",
                         thumb=-1,
                     )
 
-                media_items.append(
+                ordered_media.append(
                     VideoContent(
                         self._telethon_download_source(
                             client=client,
                             msg=m,
-                            cache_name=f"tg_{scope}_{m.id}{ext}",
+                            cache_name=f"tg_{scope}_{m.id}{media_tag}{ext}",
                             max_size=int(doc_size) if isinstance(doc_size, int) else None,
                             duration=dur,
                         ),
@@ -780,12 +847,12 @@ class TelegramParser(BaseParser):
                 )
             elif mime.startswith("image/"):
                 ext = _guess_doc_suffix(doc, ".jpg")
-                photo_items.append(
+                ordered_media.append(
                     ImageContent(
                         self._telethon_download_source(
                             client=client,
                             msg=m,
-                            cache_name=f"tg_{scope}_{m.id}{ext}",
+                            cache_name=f"tg_{scope}_{m.id}{media_tag}{ext}",
                             max_size=int(doc_size) if isinstance(doc_size, int) else None,
                         )
                     )
@@ -793,12 +860,12 @@ class TelegramParser(BaseParser):
             elif mime.startswith("audio/") or audio_attr is not None:
                 dur = float(getattr(audio_attr, "duration", 0) or 0)
                 ext = _guess_doc_suffix(doc, ".mp3")
-                media_items.append(
+                ordered_media.append(
                     AudioContent(
                         self._telethon_download_source(
                             client=client,
                             msg=m,
-                            cache_name=f"tg_{scope}_{m.id}{ext}",
+                            cache_name=f"tg_{scope}_{m.id}{media_tag}{ext}",
                             max_size=int(doc_size) if isinstance(doc_size, int) else None,
                             duration=dur,
                         ),
@@ -807,14 +874,7 @@ class TelegramParser(BaseParser):
                     )
                 )
 
-        if photo_items:
-            if len(photo_items) == 1 and not media_items:
-                contents.append(photo_items[0])
-            elif len(photo_items) > 1:
-                contents.append(GalleryContent(tuple(photo_items)))
-            else:
-                contents.append(photo_items[0])
-        contents.extend(media_items)
+        contents.extend(_group_media_items(ordered_media))
 
         if not contents:
             raise ParseException("该 Telegram 消息不包含可解析的文本或媒体内容")

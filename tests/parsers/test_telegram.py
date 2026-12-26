@@ -149,7 +149,9 @@ async def test_telegram_too_big_video_falls_back_to_telethon_and_degrades_withou
         degraded = await parser.parse_public_post(
             "demo_channel", 104, url="https://t.me/demo_channel/104"
         )
-        assert any(isinstance(c, ImageContent) for c in degraded.contents)
+        img_contents = [c for c in degraded.contents if isinstance(c, ImageContent)]
+        assert len(img_contents) == 1
+        assert img_contents[0].source.url == "https://cdn1.telesco.pe/file/big_thumb.jpg"
         assert any(isinstance(c, TextContent) and "网页预览上限" in c.text for c in degraded.contents)
 
         # 2. With Telethon client -> downloads full MP4 and preserves cover/metadata
@@ -196,12 +198,14 @@ async def test_telegram_too_big_video_falls_back_to_telethon_and_degrades_withou
         assert downloaded.read_bytes() == b"mp4-video-payload"
 
         # 3. Size & duration limits enforced before downloading
+        calls_before = fake_client.download_media.await_count
         parser.cfg.max_size = 1024
         post_oversize = await parser.parse_public_post(
             "demo_channel", 104, url="https://t.me/demo_channel/104"
         )
         with pytest.raises(SizeLimitException):
             await post_oversize.contents[1].source.get_path()
+        assert fake_client.download_media.await_count == calls_before
 
         parser.cfg.max_size = 50 * 1024 * 1024
         parser.cfg.max_duration = 5
@@ -210,6 +214,7 @@ async def test_telegram_too_big_video_falls_back_to_telethon_and_degrades_withou
         )
         with pytest.raises(DurationLimitException):
             await post_overdur.contents[1].source.get_path()
+        assert fake_client.download_media.await_count == calls_before
     finally:
         await parser._resources.aclose()
 
@@ -307,7 +312,11 @@ async def test_telegram_parallel_download_falls_back_to_serial(make_parser_confi
     try:
         size = 3 * tg_mod._PART_SIZE
 
+        parallel_calls = 0
+
         async def iter_download(media, *, offset, limit, request_size):
+            nonlocal parallel_calls
+            parallel_calls += 1
             yield b"short"
 
         async def fake_download(msg, *, file: str, **kwargs):
@@ -324,6 +333,7 @@ async def test_telegram_parallel_download_falls_back_to_serial(make_parser_confi
             client=fake_client, msg=fake_msg, cache_name="tg_fallback.mp4", max_size=size
         )
         path = await source.get_path()
+        assert parallel_calls >= 1
         assert path.read_bytes() == b"serial-payload"
         fake_client.download_media.assert_awaited_once()
     finally:
@@ -358,5 +368,85 @@ async def test_telegram_prewarm_exports_foreign_dcs(make_parser_config):
 
         parser.tg_pool.get_client = AsyncMock(side_effect=RuntimeError("offline"))
         await parser.tg_pool.prewarm()  # must not raise
+    finally:
+        await parser._resources.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_edge_cases_and_mixed_album(make_parser_config):
+    from data.plugins.astrbot_plugin_parser.core.parsers.telegram.client import (
+        parse_telethon_proxy,
+    )
+
+    parser = _make_tg_parser(make_parser_config)
+    try:
+        # 1. Trailing ASCII sentence punctuation on URLs
+        kw, m = parser.search_url("看看这个 https://t.me/demo_chan/123.")
+        assert kw == "t.me/" and m.group("channel") == "demo_chan" and m.group("msg_id") == "123"
+        kw2, m2 = parser.search_url("(https://t.me/c/987654/456),")
+        assert kw2 == "t.me/c/" and m2.group("chat_id") == "987654" and m2.group("msg_id") == "456"
+
+        # 2. Web preview video enforces max_duration before downloading
+        parser.cfg.max_duration = 5
+        parser._fetch_embed_html = AsyncMock(return_value=SMALL_VIDEO_HTML)
+        web_vid_post = await parser.parse_public_post(
+            "demo_chan", 10, url="https://t.me/demo_chan/10"
+        )
+        vid_item = next(c for c in web_vid_post.contents if isinstance(c, VideoContent))
+        with pytest.raises(DurationLimitException):
+            await vid_item.source.get_path()
+
+        # 3. Private channel entity resolution falls back to get_dialogs() on ValueError
+        ent_obj = SimpleNamespace(id=987654, title="Private", username=None)
+        resolved_once = {"done": False}
+
+        async def get_entity(ref):
+            if not resolved_once["done"]:
+                raise ValueError("Could not find input entity")
+            return ent_obj
+
+        async def get_dialogs():
+            resolved_once["done"] = True
+            return []
+
+        m1 = SimpleNamespace(id=1, grouped_id=77, message="mixed", photo=SimpleNamespace(id=101), document=None, date=datetime(2026, 12, 25, tzinfo=UTC), views=1)
+        m2 = SimpleNamespace(id=2, grouped_id=77, message="", photo=None, document=SimpleNamespace(id=202, mime_type="video/mp4", size=100, attributes=[DocumentAttributeVideo(duration=2)], thumbs=[]), date=datetime(2026, 12, 25, tzinfo=UTC), views=1)
+        m3 = SimpleNamespace(id=3, grouped_id=77, message="", photo=SimpleNamespace(id=303), document=None, date=datetime(2026, 12, 25, tzinfo=UTC), views=1)
+        fake_client = SimpleNamespace(
+            get_entity=AsyncMock(side_effect=get_entity),
+            get_dialogs=AsyncMock(side_effect=get_dialogs),
+            get_messages=AsyncMock(side_effect=[m1, [m1, m2, m3]]),
+            is_connected=lambda: True,
+        )
+        parser.tg_pool.get_client = AsyncMock(return_value=fake_client)
+        mixed_post = await parser.parse_private_post(
+            987654, 1, url="https://t.me/c/987654/1"
+        )
+        fake_client.get_dialogs.assert_awaited_once()
+        # 4. Mixed album preserves original order: Text -> Image -> Video -> Image
+        assert [type(c) for c in mixed_post.contents] == [
+            TextContent,
+            ImageContent,
+            VideoContent,
+            ImageContent,
+        ]
+
+        # 5. Cache hit still enforces updated max_size
+        cached = parser.cfg.temp_dir / "tg_cached_check.mp4"
+        cached.write_bytes(b"x" * 2048)
+        parser.cfg.max_size = 512
+        src = parser._telethon_download_source(
+            client=fake_client, msg=m2, cache_name="tg_cached_check.mp4"
+        )
+        with pytest.raises(SizeLimitException):
+            await src.get_path()
+
+        # 6. Malformed proxy URL fails closed instead of silently returning None
+        assert parse_telethon_proxy("") is None
+        with pytest.raises(ValueError):
+            parse_telethon_proxy("http://127.0.0.1:notaport")
+        with pytest.raises(ValueError):
+            parse_telethon_proxy("ftp://127.0.0.1:1080")
     finally:
         await parser._resources.aclose()

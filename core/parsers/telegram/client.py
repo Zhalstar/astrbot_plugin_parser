@@ -38,13 +38,29 @@ _ensure_telethon_cryptg()
 
 
 def parse_telethon_proxy(proxy_url: str | None) -> Any:
-    """Convert an HTTP/SOCKS proxy URL into a Telethon-compatible proxy spec."""
-    if not proxy_url:
+    """Convert an HTTP/SOCKS proxy URL into a Telethon-compatible proxy spec.
+
+    Fails closed (raises ValueError) when a non-empty proxy URL is configured
+    but invalid, unsupported, or missing proxy libraries so traffic never
+    silently bypasses the proxy.
+    """
+    if not proxy_url or not proxy_url.strip():
         return None
     parsed = urlparse(proxy_url.strip())
-    if not parsed.hostname or not parsed.port:
-        return None
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Telegram 代理端口无效: {exc}") from exc
     scheme = (parsed.scheme or "").lower()
+    if not parsed.hostname or not port or scheme not in {
+        "socks5",
+        "socks5h",
+        "socks4",
+        "http",
+        "https",
+    }:
+        raise ValueError(f"Telegram 代理地址格式无效或协议不受支持: {scheme or 'unknown'}")
+
     try:
         import python_socks  # type: ignore[import-not-found]
 
@@ -55,15 +71,14 @@ def parse_telethon_proxy(proxy_url: str | None) -> Any:
             "http": python_socks.ProxyType.HTTP,
             "https": python_socks.ProxyType.HTTP,
         }
-        if proto := proto_map.get(scheme):
-            return {
-                "proxy_type": proto,
-                "addr": parsed.hostname,
-                "port": parsed.port,
-                "username": parsed.username,
-                "password": parsed.password,
-                "rdns": True,
-            }
+        return {
+            "proxy_type": proto_map[scheme],
+            "addr": parsed.hostname,
+            "port": port,
+            "username": parsed.username,
+            "password": parsed.password,
+            "rdns": True,
+        }
     except ImportError:
         pass
     try:
@@ -76,20 +91,18 @@ def parse_telethon_proxy(proxy_url: str | None) -> Any:
             "http": socks.HTTP,
             "https": socks.HTTP,
         }
-        if proto := proto_map.get(scheme):
-            return (
-                proto,
-                parsed.hostname,
-                parsed.port,
-                True,
-                parsed.username,
-                parsed.password,
-            )
-    except ImportError:
-        logger.warning(
-            "[telegram] Proxy configured but neither python-socks nor PySocks is installed; connecting directly"
+        return (
+            proto_map[scheme],
+            parsed.hostname,
+            port,
+            True,
+            parsed.username,
+            parsed.password,
         )
-    return None
+    except ImportError as exc:
+        raise ValueError(
+            "已启用 Telegram 代理，但未安装 python-socks 或 PySocks"
+        ) from exc
 
 
 def read_telethon_app_credentials(config: PluginConfig) -> tuple[int, str] | None:
@@ -273,14 +286,15 @@ class TelegramQRLogin:
             yield LoginEvent(LoginStatus.FAILED)
             return
 
-        client = TelegramClient(
-            StringSession(),
-            api_id,
-            api_hash,
-            proxy=parse_telethon_proxy(self._proxy),
-            timeout=20,
-        )
+        client: Any = None
         try:
+            client = TelegramClient(
+                StringSession(),
+                api_id,
+                api_hash,
+                proxy=parse_telethon_proxy(self._proxy),
+                timeout=20,
+            )
             await client.connect()
             qr_login = await client.qr_login()
             yield LoginEvent(LoginStatus.QR_READY, qr_code=_render_qr_png(qr_login.url))
@@ -305,10 +319,11 @@ class TelegramQRLogin:
             logger.warning("[telegram] QR login failed (%s)", type(exc).__name__)
             yield LoginEvent(LoginStatus.FAILED)
         finally:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            if client is not None:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
 
     async def check(self, session_str: str) -> bool | None:
         """Verify whether the stored StringSession is still authorized."""
@@ -322,21 +337,23 @@ class TelegramQRLogin:
         except ImportError:
             return None
 
-        client = TelegramClient(
-            StringSession(session_str.strip()),
-            api_id,
-            api_hash,
-            proxy=parse_telethon_proxy(self._proxy),
-            timeout=12,
-        )
+        client: Any = None
         try:
+            client = TelegramClient(
+                StringSession(session_str.strip()),
+                api_id,
+                api_hash,
+                proxy=parse_telethon_proxy(self._proxy),
+                timeout=12,
+            )
             await client.connect()
             return bool(await client.is_user_authorized())
         except Exception as exc:
             logger.debug("[telegram] Session check unavailable: %s", type(exc).__name__)
             return None
         finally:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+            if client is not None:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass

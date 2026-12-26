@@ -1403,6 +1403,14 @@
                 "__template_key": "steam",
                 "enable": false,
                 "use_proxy": true
+            },
+            {
+                "__template_key": "telegram",
+                "enable": false,
+                "use_proxy": false,
+                "api_id": "",
+                "api_hash": "",
+                "cookies": ""
             }
         ]
     }
