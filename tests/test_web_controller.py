@@ -207,6 +207,7 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
         platform,
         title="Example",
         like_count=0,
+        device="iPhone",
         author=Author("Creator", avatar=shared),
         cover=post_cover,
         contents=[
@@ -274,6 +275,7 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
         "share_count": "999+",
     }
     assert result["result"]["like_count"] == 0
+    assert result["result"]["device"] == "iPhone"
     assert result["result"]["approximate_counts"] == {}
     assert avatar["url"] == cover["url"] == original["url"] == repost["url"]
     assert avatar["url"] == "/api/v1/files/tokens/preview-token"

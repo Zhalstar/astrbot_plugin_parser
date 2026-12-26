@@ -235,6 +235,7 @@ class QZonePost:
     video_position: int = 0
     comment_rows: list[object] = field(default_factory=list)
     comment_count: int | None = None
+    view_count: int | None = None
 
     @property
     def image_urls(self) -> list[str]:
@@ -887,6 +888,7 @@ def extract_post(html: str, page_url: str) -> QZonePost:
             if (comment_count := parse_comment_count(cell.get(key))) is not None:
                 break
 
+    visitor = data.get("cell_visitor") if isinstance(data, dict) else None
     return QZonePost(
         author_name=author_name,
         avatar_url=avatar_url,
@@ -902,4 +904,7 @@ def extract_post(html: str, page_url: str) -> QZonePost:
         video_position=video_position,
         comment_rows=comment_rows,
         comment_count=comment_count,
+        view_count=parse_comment_count(visitor.get("view_count"))
+        if isinstance(visitor, dict)
+        else None,
     )

@@ -980,6 +980,7 @@ class WebController:
                 "comment_state": comment_state,
                 "comment_count": post.comment_count,
                 "comment_preview_limit": max(0, self.config.collection.max_comments),
+                "device": post.device,
                 # The WebUI formats these metrics from their numeric values.
                 "view_count": post.view_count,
                 "like_count": post.like_count,

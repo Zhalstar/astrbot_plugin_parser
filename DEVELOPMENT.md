@@ -435,6 +435,8 @@ except ServiceUnavailableError:
 
 `Post.approximate_counts` 按字段名保留近似计数的原始字符串，供信息卡、WebUI 和公开响应使用。投票项使用 `kind="poll"` 返回选项、票数和状态，直播间项使用 `kind="live_room"` 返回状态、观看人数、分区、标签和预览图片。两者都提供 `text` 供纯文本消费端使用。
 
+`Post.device` 保留平台展示的帖子发布设备或客户端名称。存在时，信息卡和 WebUI 将它放在浏览量右侧，公开接口通过 `device` 返回。
+
 有图集时，`galleries` 中的 `start_index`（从 0 开始）和 `item_count` 指向 `contents` 中连续的图集条目。`background_audio` 为共享配乐的媒体对象，`background_start` 为配乐的起播秒数。已获取的评论在 `comments` 中，楼中楼通过 `replies` 返回。评论区随实际展示的评论出现，标题中的数字取平台报告的 `comment_count`，缺失时省略数字。评论的 `source_id` 是自身标识，`reply_id` 是被回复评论的标识，`reply_name` 是该评论作者的显示名。来源未提供的标识为空，可以只返回已知的显示名。
 
 WebUI 详情通过 `cover` 返回帖子封面在媒体列表中的索引。封面与正文共用媒体条目时，页面沿用正文里的位置。

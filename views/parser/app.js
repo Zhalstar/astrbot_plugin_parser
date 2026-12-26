@@ -520,10 +520,11 @@ function renderResult(data, fallbackUrl = "") {
     metric.setAttribute("role", "group");
     (isView ? stats : interactions).append(metric);
   }
-  if (hasCount) {
-    stats.append(interactions);
-    panel.append(stats);
-  }
+  if (!hasCount) stats.replaceChildren();
+  const device = data.device?.trim();
+  if (device) stats.append(makeElement("span", "post-device", device));
+  if (hasCount) stats.append(interactions);
+  if (hasCount || device) panel.append(stats);
 
   const comments = data.comments ?? [];
   if (data.comment_preview_limit !== 0 && (comments.length || data.comment_cursor || data.comment_state)) {

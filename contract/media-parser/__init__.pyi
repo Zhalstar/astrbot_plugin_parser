@@ -143,6 +143,7 @@ class PostResponse(TypedDict):
     duration: int | None
     """Duration in seconds."""
     view_count: int | None
+    device: NotRequired[str]
     like_count: NotRequired[int]
     favorite_count: NotRequired[int]
     share_count: NotRequired[int]

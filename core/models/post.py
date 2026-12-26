@@ -162,6 +162,8 @@ class Post:
     """整帖时长，单位为秒"""
     view_count: int | None = None
     """平台报告的整帖观看量，可对应浏览、阅读或播放量"""
+    device: str = ""
+    """平台展示的帖子发布设备或客户端名称"""
     like_count: int | None = None
     """平台返回的点赞量"""
     favorite_count: int | None = None

@@ -229,6 +229,7 @@ async def test_parse_exposes_comment_media_replies_and_gallery_soundtrack(
     audio = MediaSource.from_url(audio_url, load_audio)
     post = Post(
         Platform("bilibili", "Bilibili"),
+        device="iPhone",
         contents=[
             TextContent("Before"),
             GalleryContent(
@@ -280,6 +281,7 @@ async def test_parse_exposes_comment_media_replies_and_gallery_soundtrack(
     load_audio.assert_not_awaited()
 
     result = await parser.parse(url, download_media=True)
+    assert result["device"] == "iPhone"
     (gallery,) = result["galleries"]
     assert (
         gallery["start_index"],
