@@ -1,6 +1,8 @@
 """Behavioral tests for shared provider-backed translation."""
 
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -420,3 +422,22 @@ def test_service_config_falls_back_to_safe_defaults(make_parser_config):
     assert service.target_language == "简体中文"
     assert service.card_mode == "bilingual"
     assert service.card_enabled is True
+
+
+def test_translate_schema_offers_provider_dropdown_and_broad_languages():
+    schema_path = Path(__file__).parents[2] / "_conf_schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8-sig"))
+    items = schema["translate"]["items"]
+    assert items["provider_id"]["_special"] == "select_provider"
+    assert items["provider_id"]["type"] == "string"
+    assert items["provider_id"]["default"] == ""
+
+    options = items["target_language"]["options"]
+    assert items["target_language"]["type"] == "string"
+    assert items["target_language"]["default"] == "简体中文"
+    assert options[0] == "简体中文"
+    assert len(options) == len(set(options)) >= 100
+    for language in ("英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "阿拉伯语"):
+        assert language in options
+    assert not items["card_auto"]["default"]
+    assert not items["web_on_demand"]["default"]
