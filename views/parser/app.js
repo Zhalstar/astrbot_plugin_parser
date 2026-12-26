@@ -13,7 +13,7 @@ const imageDialog = byId("image-dialog");
 const imageDownloadAction = byId("image-download-action");
 const imageDownloadStatus = byId("image-download-status");
 const imagePreviewStatus = byId("image-preview-status");
-const expandedImage = byId("expanded-image");
+let expandedImage = byId("expanded-image");
 const expandedVideo = byId("expanded-video");
 const galleryNavigation = byId("gallery-navigation");
 const galleryPrevious = byId("gallery-previous");
@@ -37,6 +37,8 @@ const mediaUpdates = [];
 let previewItems = [];
 let previewPosition = 0;
 let previewAlt;
+let pendingPreviewImage;
+let failedPreviewImageUrl;
 let pauseGallery;
 let selectedPlatform;
 let activeSearch;
@@ -197,25 +199,51 @@ function updateMediaPreview() {
   const poster = video ? mediaUrl(media[item.cover]) : "";
   const imageUrl = video ? (url ? "" : poster) : url;
   const videoUrl = video ? url : "";
-  if (expandedImage.getAttribute("src") !== (imageUrl || null)) {
-    if (imageUrl) expandedImage.src = imageUrl;
-    else expandedImage.removeAttribute("src");
-  }
-  if (expandedVideo.getAttribute("src") !== (videoUrl || null)) {
-    expandedVideo.pause();
-    if (videoUrl) expandedVideo.src = videoUrl;
-    else {
-      expandedVideo.removeAttribute("src");
-      expandedVideo.load();
+  const imageReady = imageUrl && expandedImage.getAttribute("src") === imageUrl;
+  const imageFailed = imageUrl && failedPreviewImageUrl === imageUrl;
+  const loadingImage = imageUrl && !imageReady && !imageFailed;
+  const waitingForMedia = item.status === "pending";
+  if (loadingImage) {
+    if (pendingPreviewImage?.getAttribute("src") !== imageUrl) {
+      // Keep the displayed media in place until its replacement can be painted.
+      const image = new Image();
+      image.src = imageUrl;
+      pendingPreviewImage = image;
+      image.decode().then(() => {
+        if (pendingPreviewImage !== image || !imageDialog.open) return;
+        image.id = expandedImage.id;
+        expandedImage.replaceWith(image);
+        expandedImage = image;
+        updateMediaPreview();
+      }, () => {
+        if (pendingPreviewImage !== image || !imageDialog.open) return;
+        failedPreviewImageUrl = imageUrl;
+        updateMediaPreview();
+      });
     }
+  } else {
+    pendingPreviewImage = undefined;
   }
-  if (poster) expandedVideo.poster = poster;
-  else expandedVideo.removeAttribute("poster");
-  expandedImage.alt = imageUrl ? (previewAlt ?? (item.alt || t("image"))) : "";
-  expandedImage.hidden = !imageUrl;
-  expandedVideo.hidden = !videoUrl;
-  imagePreviewStatus.hidden = Boolean(url);
-  imagePreviewStatus.textContent = t(item.status === "pending" ? "loadingMedia" : "previewFailed");
+  if (!loadingImage && (!waitingForMedia || imageUrl)) {
+    if (poster && videoUrl) expandedVideo.poster = poster;
+    else expandedVideo.removeAttribute("poster");
+    if (expandedVideo.getAttribute("src") !== (videoUrl || null)) {
+      expandedVideo.pause();
+      if (videoUrl) expandedVideo.src = videoUrl;
+      else {
+        expandedVideo.removeAttribute("src");
+        expandedVideo.load();
+      }
+    }
+    if (imageReady) expandedImage.alt = previewAlt ?? (item.alt || t("image"));
+    else expandedImage.removeAttribute("src");
+    expandedImage.hidden = !imageReady;
+    expandedVideo.hidden = !videoUrl;
+  }
+  const waiting = waitingForMedia || (loadingImage && expandedImage.hidden && expandedVideo.hidden);
+  const unavailable = !url || imageFailed || (videoUrl && expandedVideo.error);
+  imagePreviewStatus.hidden = !waiting && !unavailable;
+  imagePreviewStatus.textContent = t(waiting ? "loadingMedia" : "previewFailed");
   if (item.status !== "ready") imageDownloadAction.replaceChildren();
   else if (imageDownloadAction.dataset.item !== String(index) || !imageDownloadAction.firstChild) {
     imageDownloadAction.replaceChildren(mediaDownloadAction(index));
@@ -226,8 +254,13 @@ function updateMediaPreview() {
 
 function selectPreview(position) {
   expandedVideo.pause();
-  if (expandedVideo.readyState >= 1) expandedVideo.currentTime = 0;
+  const nextVideo = media[previewItems[position]];
+  if (nextVideo?.kind === "video" && expandedVideo.getAttribute("src") === mediaUrl(nextVideo)
+      && expandedVideo.readyState >= 1) {
+    expandedVideo.currentTime = 0;
+  }
   previewPosition = position;
+  failedPreviewImageUrl = undefined;
   galleryPrevious.disabled = position === 0;
   galleryNext.disabled = position === previewItems.length - 1;
   galleryPosition.textContent = `${position + 1} / ${previewItems.length}`;
@@ -239,7 +272,12 @@ function openMediaPreview(indexes, position = 0, alt) {
   pauseGallery?.();
   previewItems = indexes;
   previewAlt = alt;
-  galleryNavigation.hidden = indexes.length < 2;
+  pendingPreviewImage = undefined;
+  expandedImage.hidden = true;
+  expandedVideo.hidden = true;
+  const isGallery = indexes.length > 1;
+  galleryNavigation.hidden = !isGallery;
+  imageDialog.classList.toggle("image-gallery-dialog", isGallery);
   selectPreview(position);
   imageDialog.showModal();
 }
@@ -1070,19 +1108,17 @@ imageDialog.addEventListener("keydown", (event) => {
   else return;
   event.preventDefault();
 });
-for (const element of [expandedImage, expandedVideo]) {
-  element.addEventListener("error", () => {
-    imagePreviewStatus.textContent = t("previewFailed");
-    imagePreviewStatus.hidden = false;
-  });
-}
+expandedVideo.addEventListener("error", updateMediaPreview);
 imageDialog.addEventListener("close", () => {
   if (imageDialog.open) return;
   previewItems = [];
+  pendingPreviewImage = undefined;
   expandedImage.removeAttribute("src");
+  expandedImage.hidden = true;
   expandedVideo.pause();
   expandedVideo.removeAttribute("src");
   expandedVideo.load();
+  expandedVideo.hidden = true;
   imageDownloadAction.replaceChildren();
 });
 
