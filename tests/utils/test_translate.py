@@ -70,6 +70,7 @@ class _Context:
 
 def _settings(
     *,
+    enable: bool = True,
     provider_id: str = "",
     target_language: str = "简体中文",
     card_auto: bool = False,
@@ -77,6 +78,7 @@ def _settings(
     web_on_demand: bool = False,
 ) -> SimpleNamespace:
     return SimpleNamespace(
+        enable=enable,
         provider_id=provider_id,
         target_language=target_language,
         card_auto=card_auto,
@@ -428,6 +430,8 @@ def test_translate_schema_offers_provider_dropdown_and_broad_languages():
     schema_path = Path(__file__).parents[2] / "_conf_schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8-sig"))
     items = schema["translate"]["items"]
+    assert items["enable"]["type"] == "bool"
+    assert items["enable"]["default"] is False
     assert items["provider_id"]["_special"] == "select_provider"
     assert items["provider_id"]["type"] == "string"
     assert items["provider_id"]["default"] == ""
@@ -446,3 +450,69 @@ def test_translate_schema_offers_provider_dropdown_and_broad_languages():
     assert all("(" in label and ")" in label for label in labels)
     assert not items["card_auto"]["default"]
     assert not items["web_on_demand"]["default"]
+
+
+@pytest.mark.asyncio
+async def test_master_switch_blocks_card_and_web_translation(make_parser_config):
+    provider = _Provider()
+    service = _service(
+        make_parser_config,
+        context=_Context(provider),
+        enable=False,
+        card_auto=True,
+        web_on_demand=True,
+    )
+    assert service.master_enabled is False
+    assert service.card_enabled is False
+    assert service.web_enabled is False
+    assert service.enabled is False
+    assert await service.translate_text("Hello world") is None
+    assert await service.translate_post(_post()) == {}
+    assert provider.calls == []
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_master_switch_requires_card_or_web_sub_switch(make_parser_config):
+    provider = _Provider()
+    service = _service(make_parser_config, context=_Context(provider), enable=True)
+    assert service.master_enabled is True
+    assert service.card_enabled is False
+    assert service.web_enabled is False
+    assert service.enabled is False
+    assert await service.translate_text("Hello world") is None
+    assert provider.calls == []
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stale_provider_id_falls_back_to_default_chat_provider(
+    make_parser_config,
+):
+    default_provider = _Provider(prefix="默认:")
+    context = _Context(default_provider, {})
+    service = _service(
+        make_parser_config,
+        context=context,
+        provider_id="removed-provider",
+        web_on_demand=True,
+    )
+    translation = await service.translate_text("Hello world")
+    assert translation is not None
+    assert translation.text == "默认:Hello world"
+    assert context.lookups == ["removed-provider"]
+    assert len(default_provider.calls) == 1
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_none_provider_id_uses_default_chat_provider(make_parser_config):
+    provider = _Provider()
+    config = make_parser_config("x")
+    config.translate = _settings(provider_id=None, web_on_demand=True)
+    config.context = _Context(provider)
+    service = TranslationService(config)
+    translation = await service.translate_text("Hello world")
+    assert translation is not None
+    assert translation.text == "译:Hello world"
+    await service.aclose()

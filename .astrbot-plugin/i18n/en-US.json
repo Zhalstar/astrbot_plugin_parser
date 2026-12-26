@@ -71,7 +71,7 @@
       "translate": "Translate",
       "showOriginal": "Show original",
       "translating": "Translating…",
-      "machineTranslation": "Machine translation",
+      "translated": "Translation",
       "translatedFrom": "translated from {language}",
       "translationFailed": "Translation failed. Try again shortly.",
       "translationDisabled": "On-demand translation is disabled",

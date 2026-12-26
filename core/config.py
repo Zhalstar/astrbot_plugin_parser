@@ -225,6 +225,7 @@ class NetworkConfig(ConfigNode):
 class TranslateConfig(ConfigNode):
     """Configure machine translation for supported parsers."""
 
+    enable: bool
     provider_id: str
     target_language: str
     card_auto: bool

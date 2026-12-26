@@ -166,14 +166,23 @@ class TranslationService:
         return value if value in _SUPPORTED_CARD_MODES else "bilingual"
 
     @property
+    def master_enabled(self) -> bool:
+        """Whether the translation master switch is on."""
+        return self._flag("enable")
+
+    @property
     def card_enabled(self) -> bool:
         """Whether chat cards automatically translate parsed content."""
-        return self._flag("card_auto") and self.card_mode != "original"
+        return (
+            self.master_enabled
+            and self._flag("card_auto")
+            and self.card_mode != "original"
+        )
 
     @property
     def web_enabled(self) -> bool:
         """Whether the plugin view can translate visible content on demand."""
-        return self._flag("web_on_demand")
+        return self.master_enabled and self._flag("web_on_demand")
 
     @property
     def enabled(self) -> bool:
@@ -338,7 +347,9 @@ class TranslationService:
                     provider = getter(provider_id)
                     if inspect.isawaitable(provider):
                         provider = await provider
-            else:
+                if provider is not None and not self._is_chat_provider(provider):
+                    provider = None
+            if provider is None:
                 getter = getattr(context, "get_using_provider_async", None)
                 if getter is not None:
                     result = getter()
@@ -354,6 +365,7 @@ class TranslationService:
             )
             return None
         if provider is None or not self._is_chat_provider(provider):
+            logger.debug("Translation skipped: no chat provider is available")
             return None
         return provider
 

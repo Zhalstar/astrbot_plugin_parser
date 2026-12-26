@@ -242,6 +242,12 @@
         "description": "翻译",
         "type": "object",
         "items": {
+            "enable": {
+                "description": "启用翻译",
+                "hint": "翻译总开关。开启后，可分别启用信息卡自动翻译和 WebUI 按需翻译；关闭后不会调用模型。",
+                "type": "bool",
+                "default": false
+            },
             "provider_id": {
                 "description": "翻译模型提供商",
                 "hint": "选择 AstrBot 中已配置的文字对话提供商；留空时使用当前默认对话模型。翻译复用该提供商已配置的密钥，无需重复填写。",

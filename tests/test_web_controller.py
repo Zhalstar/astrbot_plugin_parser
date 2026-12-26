@@ -1414,6 +1414,7 @@ class _TranslationProvider:
 
 @pytest.mark.asyncio
 async def test_web_translate_registered_text_and_reuses_cache(controller, monkeypatch):
+    controller.config.translate.enable = True
     controller.config.translate.web_on_demand = True
     provider = _TranslationProvider()
     monkeypatch.setattr(
@@ -1495,6 +1496,7 @@ async def test_web_translate_guards_disabled_owner_and_unregistered_text(
         assert (await controller.translate()).status_code == 403
     assert provider.calls == []
 
+    controller.config.translate.enable = True
     controller.config.translate.web_on_demand = True
     enabled = ParseJob(owner="owner")
     controller.jobs["enabled"] = enabled

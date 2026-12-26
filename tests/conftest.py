@@ -47,6 +47,7 @@ def make_parser_config(tmp_path: Path, plugin_dir: Path) -> Callable[..., Plugin
                 proxy="",
             ),
             translate=SimpleNamespace(
+                enable=False,
                 provider_id="",
                 target_language="简体中文",
                 card_auto=False,

@@ -71,7 +71,7 @@
       "translate": "翻译",
       "showOriginal": "查看原文",
       "translating": "正在翻译…",
-      "machineTranslation": "机器翻译",
+      "translated": "译文",
       "translatedFrom": "译自{language}",
       "translationFailed": "翻译失败，请稍后重试",
       "translationDisabled": "未开启按需翻译",

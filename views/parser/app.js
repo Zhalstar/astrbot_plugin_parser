@@ -183,8 +183,9 @@ function translationLabel(translation) {
       // Keep the server-provided language label.
     }
   }
-  const prefix = t("machineTranslation");
-  return language ? `${prefix} · ${t("translatedFrom").replace("{language}", language)}` : prefix;
+  return language
+    ? t("translatedFrom").replace("{language}", language)
+    : t("translated");
 }
 
 function translationBlock(translation, { markdown = false, className = "" } = {}) {

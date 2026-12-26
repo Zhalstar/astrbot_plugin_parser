@@ -695,11 +695,13 @@ async def test_card_translation_modes_label_machine_translation(
         assert "Comment text" in markup
         assert "Reply text" in markup
         assert "机器翻译" not in markup
+        assert "译自" not in markup
         assert "你好世界" not in markup
         return
 
-    assert "机器翻译 · 译自英文" in markup
-    assert markup.count("机器翻译 · 译自英文") == 5
+    assert "译自英文" in markup
+    assert "机器翻译" not in markup
+    assert markup.count("译自英文") == 5
     if mode == "bilingual":
         for text in ("Hello world", "Body text", "Quoted text", "Comment text", "Reply text"):
             assert text in markup
@@ -732,4 +734,5 @@ async def test_card_without_translations_keeps_original_only(
     markup = "".join(markups)
     assert "Hello world" in markup
     assert "机器翻译" not in markup
+    assert "译自" not in markup
     assert "你好世界" not in markup

@@ -1651,6 +1651,7 @@ async def test_card_translation_passes_translations_to_renderer(
     make_parser_config, monkeypatch, tmp_path
 ):
     config = make_parser_config("pixiv")
+    config.translate.enable = True
     config.translate.card_auto = True
     sender = _make_sender(config)
     content = TextContent("Hello world")
@@ -1682,6 +1683,7 @@ async def test_card_translation_failure_still_renders_original_card(
     make_parser_config, monkeypatch, tmp_path
 ):
     config = make_parser_config("pixiv")
+    config.translate.enable = True
     config.translate.card_auto = True
     sender = _make_sender(config)
     content = TextContent("Hello world")
