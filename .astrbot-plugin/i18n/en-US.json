@@ -72,6 +72,7 @@
       "showOriginal": "Show original",
       "translating": "Translating…",
       "translated": "Translation",
+      "mixedTranslation": "Foreign terms explained",
       "translatedFrom": "translated from {language}",
       "translationFailed": "Translation failed. Try again shortly.",
       "translationDisabled": "On-demand translation is disabled",

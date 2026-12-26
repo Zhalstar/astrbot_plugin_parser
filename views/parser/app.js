@@ -183,6 +183,7 @@ function translationLabel(translation) {
       // Keep the server-provided language label.
     }
   }
+  if (language === "中文" || language === "汉文") return t("mixedTranslation");
   return language
     ? t("translatedFrom").replace("{language}", language)
     : t("translated");

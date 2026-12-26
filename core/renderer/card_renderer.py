@@ -49,7 +49,7 @@ from ..utils.gallery import iter_content_items
 from ..utils.markdown import render_markdown
 from ..utils.time import format_duration, format_friendly_time
 from .images import RenderImage, read_image
-from .theme import load_theme
+from .theme import load_fallback_font, load_theme
 
 if TYPE_CHECKING:
     from ..service import ParserService
@@ -131,12 +131,14 @@ class PostCardRenderer:
         self.cfg = config
         self._service = service
         self._font: bytes | None = None
+        self._fallback_font: bytes | None = None
         self._logos: dict[str, bytes] = {}
 
     def load_resources(self) -> None:
         """Read the template, font and platform logos for card rendering."""
         load_theme(self.cfg.resource_dir, "card")
         self._font = self.cfg.font_path.read_bytes()
+        self._fallback_font = load_fallback_font(self.cfg.font_path)
         self._logos = {
             path.stem: path.read_bytes() for path in self.cfg.logo_dir.glob("*.png")
         }
@@ -293,9 +295,12 @@ class PostCardRenderer:
         )
 
         assert self._font is not None
+        fonts = [self._font]
+        if self._fallback_font:
+            fonts.append(self._fallback_font)
         options = {
             "width": self.DEFAULT_CARD_WIDTH,
-            "fonts": [self._font],
+            "fonts": fonts,
             "default_font_family": "HYSongYunLangHeiW",
             "resources": resources,
             "css": css,

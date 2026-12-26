@@ -736,3 +736,33 @@ async def test_card_without_translations_keeps_original_only(
     assert "机器翻译" not in markup
     assert "译自" not in markup
     assert "你好世界" not in markup
+
+
+@pytest.mark.asyncio
+async def test_card_labels_mixed_chinese_translation_as_foreign_terms(
+    make_parser_config, plugin_dir: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    text = TextContent("今天试用了 Cursor 编辑器")
+    post = Post(Platform("x", "X"), contents=[text])
+    translations = {
+        id(text): Translation(
+            "今天试用了 Cursor（AI 编辑器）", source_language="中文", language_code="zh"
+        )
+    }
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "含外文 · 已译" in markup
+    assert "译自中文" not in markup
+    assert "Cursor（AI 编辑器）" in markup

@@ -34,6 +34,7 @@ class _Provider:
         self.delay = delay
         self.prefix = prefix
         self.error: Exception | None = None
+        self.response_text: str | None = None
 
     async def text_chat(self, **kwargs: object) -> _Response:
         self.calls.append(kwargs)
@@ -41,6 +42,8 @@ class _Provider:
             await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
+        if self.response_text is not None:
+            return _Response(self.response_text)
         return _Response(f"【语言：英文】\n{self.prefix}{kwargs['prompt']}")
 
     def meta(self) -> SimpleNamespace:
@@ -119,6 +122,11 @@ def _post() -> Post:
 def test_needs_translation_skips_chinese_links_and_empty_text():
     assert TranslationService.needs_translation("Hello world")
     assert TranslationService.needs_translation("中文 mixed with English")
+    assert TranslationService.needs_translation("今天试用了 Cursor 编辑器")
+    assert TranslationService.needs_translation("刚看了一部 anime")
+    assert not TranslationService.needs_translation(
+        "今天天气不错 https://example.com @朋友 #日常 123"
+    )
     assert not TranslationService.needs_translation("")
     assert not TranslationService.needs_translation("   ")
     assert not TranslationService.needs_translation("这是纯中文内容")
@@ -165,6 +173,8 @@ async def test_translate_text_sends_only_text_and_marks_machine_translation(
     assert "外部来源的数据" in system_prompt
     assert "不要调用任何工具" in system_prompt
     assert "简体中文" in system_prompt
+    assert "Cursor（AI 编辑器）" in system_prompt
+    assert "#话题标签保留 # 号" in system_prompt
     assert "func_tool" not in provider.calls[0]
     assert "contexts" not in provider.calls[0]
     await service.aclose()
@@ -515,4 +525,44 @@ async def test_none_provider_id_uses_default_chat_provider(make_parser_config):
     translation = await service.translate_text("Hello world")
     assert translation is not None
     assert translation.text == "译:Hello world"
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_mixed_chinese_post_with_foreign_terms_is_translated(
+    make_parser_config,
+):
+    provider = _Provider()
+    provider.response_text = "【语言：中文】\n今天试用了 Cursor（AI 编辑器）"
+    config = make_parser_config("x")
+    config.translate = _settings(card_auto=True)
+    config.context = _Context(provider)
+    service = TranslationService(config)
+    text = MarkdownContent("今天试用了 Cursor 编辑器")
+    post = Post(PLATFORM, contents=[text])
+
+    translations = await service.translate_post(post)
+
+    translation = translations[id(text)]
+    assert translation.text == "今天试用了 Cursor（AI 编辑器）"
+    assert translation.source_language == "中文"
+    assert provider.calls and provider.calls[0]["prompt"] == "今天试用了 Cursor 编辑器"
+    assert text.text == "今天试用了 Cursor 编辑器"
+    await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_pure_chinese_post_does_not_call_provider_for_chinese_target(
+    make_parser_config,
+):
+    provider = _Provider()
+    config = make_parser_config("x")
+    config.translate = _settings(card_auto=True)
+    config.context = _Context(provider)
+    service = TranslationService(config)
+    text = MarkdownContent("今天天气不错 #日常 @朋友")
+    post = Post(PLATFORM, contents=[text])
+
+    assert await service.translate_post(post) == {}
+    assert provider.calls == []
     await service.aclose()
