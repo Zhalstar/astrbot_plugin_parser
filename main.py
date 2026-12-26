@@ -58,6 +58,7 @@ SEARCH_COMMANDS = {
     "Gitlab搜索": "gitlab",
     "Steam搜索": "steam",
     "TapTap搜索": "taptap",
+    "YouTube搜索": "youtube",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
-
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
@@ -225,7 +224,13 @@ async def test_numbered_selection_expires_without_recalling_menu(chat_search):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("alias", "platform_name"),
-    [("B站搜索", "bilibili"), ("b站搜索", "bilibili"), ("老福特搜索", "lofter")],
+    [
+        ("B站搜索", "bilibili"),
+        ("b站搜索", "bilibili"),
+        ("老福特搜索", "lofter"),
+        ("YouTube搜索", "youtube"),
+        ("youtube搜索", "youtube"),
+    ],
 )
 async def test_search_alias_replaces_the_numbered_selection(
     chat_search, alias, platform_name

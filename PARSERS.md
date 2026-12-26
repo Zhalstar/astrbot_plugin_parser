@@ -309,9 +309,11 @@ X/Twitter 文字、媒体和引用帖。正文使用 Markdown，保留原有格�
 
 ## YouTube
 
-YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及提取器提供的章节和字幕轨。字幕按需下载，视频下载时检查时长限制。部分视频需要 Cookie，不提供关键词搜索。
+YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及提取器提供的章节和字幕轨。字幕按需下载，视频下载时检查时长限制。部分视频需要 Cookie。
 
-实现见 [youtube.py](core/parsers/youtube.py)。测试见 [解析](tests/parsers/test_youtube.py)。
+支持按关键词搜索视频，每页最多 20 条，无需登录；搜索只返回视频结果，不含 Shorts、频道和播放列表。候选提供标题、作者、封面、时长、播放量和摘要，选中后按视频链接解析。
+
+实现见 [youtube.py](core/parsers/youtube.py)。测试见 [解析](tests/parsers/test_youtube.py) 和 [搜索](tests/parsers/test_youtube_search.py)。
 
 ## Metube
 
