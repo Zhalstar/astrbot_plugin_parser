@@ -437,7 +437,12 @@ def test_translate_schema_offers_provider_dropdown_and_broad_languages():
     assert items["target_language"]["default"] == "简体中文"
     assert options[0] == "简体中文"
     assert len(options) == len(set(options)) >= 100
+    labels = items["target_language"]["labels"]
+    assert len(labels) == len(options)
     for language in ("英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "阿拉伯语"):
         assert language in options
+    for label in ("英语 (English)", "日语 (日本語)", "韩语 (한국어)", "俄语 (Русский)", "阿拉伯语 (العربية)"):
+        assert label in labels
+    assert all("(" in label and ")" in label for label in labels)
     assert not items["card_auto"]["default"]
     assert not items["web_on_demand"]["default"]
