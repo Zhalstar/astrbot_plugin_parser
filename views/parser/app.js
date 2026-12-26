@@ -13,8 +13,9 @@ const imageDialog = byId("image-dialog");
 const imageDownloadAction = byId("image-download-action");
 const imageDownloadStatus = byId("image-download-status");
 const imagePreviewStatus = byId("image-preview-status");
-const expandedImage = byId("expanded-image");
+let expandedImage = byId("expanded-image");
 const expandedVideo = byId("expanded-video");
+const videoFullscreen = byId("video-fullscreen");
 const galleryNavigation = byId("gallery-navigation");
 const galleryPrevious = byId("gallery-previous");
 const galleryNext = byId("gallery-next");
@@ -37,6 +38,9 @@ const mediaUpdates = [];
 let previewItems = [];
 let previewPosition = 0;
 let previewAlt;
+let pendingPreviewImage;
+let failedPreviewImageUrl;
+let inlinePreviewPlayer;
 let pauseGallery;
 let selectedPlatform;
 let activeSearch;
@@ -188,6 +192,13 @@ function mediaDownloadAction(index) {
   return download;
 }
 
+function setVideoPageFullscreen(fullscreen) {
+  imageDialog.classList.toggle("video-dialog-expanded", fullscreen);
+  videoFullscreen.dataset.label = fullscreen ? "exitVideoFullscreen" : "videoFullscreen";
+  setIcon(videoFullscreen, fullscreen ? "minimize" : "maximize");
+  translate(imageDialog);
+}
+
 function updateMediaPreview() {
   const index = previewItems[previewPosition];
   const item = media[index];
@@ -197,25 +208,52 @@ function updateMediaPreview() {
   const poster = video ? mediaUrl(media[item.cover]) : "";
   const imageUrl = video ? (url ? "" : poster) : url;
   const videoUrl = video ? url : "";
-  if (expandedImage.getAttribute("src") !== (imageUrl || null)) {
-    if (imageUrl) expandedImage.src = imageUrl;
-    else expandedImage.removeAttribute("src");
-  }
-  if (expandedVideo.getAttribute("src") !== (videoUrl || null)) {
-    expandedVideo.pause();
-    if (videoUrl) expandedVideo.src = videoUrl;
-    else {
-      expandedVideo.removeAttribute("src");
-      expandedVideo.load();
+  videoFullscreen.hidden = !videoUrl;
+  const imageReady = imageUrl && expandedImage.getAttribute("src") === imageUrl;
+  const imageFailed = imageUrl && failedPreviewImageUrl === imageUrl;
+  const loadingImage = imageUrl && !imageReady && !imageFailed;
+  const waitingForMedia = item.status === "pending";
+  if (loadingImage) {
+    if (pendingPreviewImage?.getAttribute("src") !== imageUrl) {
+      // Keep the displayed media in place until its replacement can be painted.
+      const image = new Image();
+      image.src = imageUrl;
+      pendingPreviewImage = image;
+      image.decode().then(() => {
+        if (pendingPreviewImage !== image || !imageDialog.open) return;
+        image.id = expandedImage.id;
+        expandedImage.replaceWith(image);
+        expandedImage = image;
+        updateMediaPreview();
+      }, () => {
+        if (pendingPreviewImage !== image || !imageDialog.open) return;
+        failedPreviewImageUrl = imageUrl;
+        updateMediaPreview();
+      });
     }
+  } else {
+    pendingPreviewImage = undefined;
   }
-  if (poster) expandedVideo.poster = poster;
-  else expandedVideo.removeAttribute("poster");
-  expandedImage.alt = imageUrl ? (previewAlt ?? (item.alt || t("image"))) : "";
-  expandedImage.hidden = !imageUrl;
-  expandedVideo.hidden = !videoUrl;
-  imagePreviewStatus.hidden = Boolean(url);
-  imagePreviewStatus.textContent = t(item.status === "pending" ? "loadingMedia" : "previewFailed");
+  if (!loadingImage && (!waitingForMedia || imageUrl)) {
+    if (poster && videoUrl) expandedVideo.poster = poster;
+    else expandedVideo.removeAttribute("poster");
+    if (expandedVideo.getAttribute("src") !== (videoUrl || null)) {
+      expandedVideo.pause();
+      if (videoUrl) expandedVideo.src = videoUrl;
+      else {
+        expandedVideo.removeAttribute("src");
+        expandedVideo.load();
+      }
+    }
+    if (imageReady) expandedImage.alt = previewAlt ?? (item.alt || t("image"));
+    else expandedImage.removeAttribute("src");
+    expandedImage.hidden = !imageReady;
+    expandedVideo.hidden = !videoUrl;
+  }
+  const waiting = waitingForMedia || (loadingImage && expandedImage.hidden && expandedVideo.hidden);
+  const unavailable = !url || imageFailed || (videoUrl && expandedVideo.error);
+  imagePreviewStatus.hidden = !waiting && !unavailable;
+  imagePreviewStatus.textContent = t(waiting ? "loadingMedia" : "previewFailed");
   if (item.status !== "ready") imageDownloadAction.replaceChildren();
   else if (imageDownloadAction.dataset.item !== String(index) || !imageDownloadAction.firstChild) {
     imageDownloadAction.replaceChildren(mediaDownloadAction(index));
@@ -226,8 +264,16 @@ function updateMediaPreview() {
 
 function selectPreview(position) {
   expandedVideo.pause();
-  if (expandedVideo.readyState >= 1) expandedVideo.currentTime = 0;
+  const nextVideo = media[previewItems[position]];
+  if (nextVideo?.kind !== "video" && imageDialog.classList.contains("video-dialog-expanded")) {
+    setVideoPageFullscreen(false);
+  }
+  if (nextVideo?.kind === "video" && expandedVideo.getAttribute("src") === mediaUrl(nextVideo)
+      && expandedVideo.readyState >= 1) {
+    expandedVideo.currentTime = 0;
+  }
   previewPosition = position;
+  failedPreviewImageUrl = undefined;
   galleryPrevious.disabled = position === 0;
   galleryNext.disabled = position === previewItems.length - 1;
   galleryPosition.textContent = `${position + 1} / ${previewItems.length}`;
@@ -235,13 +281,28 @@ function selectPreview(position) {
   updateMediaPreview();
 }
 
-function openMediaPreview(indexes, position = 0, alt) {
+function openMediaPreview(indexes, position = 0, { alt, sourceVideo } = {}) {
   pauseGallery?.();
   previewItems = indexes;
   previewAlt = alt;
-  galleryNavigation.hidden = indexes.length < 2;
+  pendingPreviewImage = undefined;
+  inlinePreviewPlayer = sourceVideo;
+  sourceVideo?.pause();
+  expandedImage.hidden = true;
+  expandedVideo.hidden = true;
+  expandedVideo.volume = sourceVideo?.volume ?? 1;
+  expandedVideo.muted = sourceVideo?.muted ?? false;
+  expandedVideo.defaultPlaybackRate = sourceVideo?.playbackRate ?? 1;
+  const isGallery = indexes.length > 1;
+  galleryNavigation.hidden = !isGallery;
+  imageDialog.classList.toggle("image-gallery-dialog", isGallery);
   selectPreview(position);
   imageDialog.showModal();
+  if (sourceVideo) {
+    expandedVideo.currentTime = sourceVideo.ended ? 0 : sourceVideo.currentTime;
+    expandedVideo.playbackRate = sourceVideo.playbackRate;
+    expandedVideo.play().catch(() => {});
+  }
 }
 
 function renderMedia(index, parent, stickerText = null) {
@@ -257,9 +318,12 @@ function renderMedia(index, parent, stickerText = null) {
   }
   if (item.kind === "post_reference") {
     const section = makeElement("section", "repost");
-    const title = makeElement("h3");
-    title.dataset.i18n = item.relation;
-    section.append(title, renderResult(item.post));
+    if (item.relation !== "quote") {
+      const title = makeElement("h3");
+      title.dataset.i18n = item.relation;
+      section.append(title);
+    }
+    section.append(renderResult(item.post));
     container.append(section);
     return;
   }
@@ -370,7 +434,7 @@ function renderMedia(index, parent, stickerText = null) {
         else if (item.alt) image.alt = item.alt;
         else image.dataset.label = "image";
         expand.append(image);
-        expand.addEventListener("click", () => openMediaPreview([index], 0, fallback ? stickerText : undefined));
+        expand.addEventListener("click", () => openMediaPreview([index], 0, { alt: fallback ? stickerText : undefined }));
         image.addEventListener("error", () => {
           if (fallback) {
             fallback.hidden = false;
@@ -400,7 +464,17 @@ function renderMedia(index, parent, stickerText = null) {
         player.addEventListener("play", () => pauseGallery?.());
         player.addEventListener("error", () => { preview.hidden = false; });
         const controls = makeElement("div", item.kind === "video" ? "media-controls video-controls" : "media-controls");
-        controls.append(player, download);
+        controls.append(player);
+        if (item.kind === "video") {
+          const actions = makeElement("div", "video-actions");
+          const expand = action("openVideoPlayer", "external-link", () => openMediaPreview([index], 0, { sourceVideo: player }));
+          expand.setAttribute("aria-haspopup", "dialog");
+          expand.setAttribute("aria-controls", imageDialog.id);
+          actions.append(expand, download);
+          controls.append(actions);
+        } else {
+          controls.append(download);
+        }
         body.append(controls);
       }
       body.append(preview);
@@ -1063,26 +1137,53 @@ for (const node of document.querySelectorAll("[data-close]")) {
 }
 galleryPrevious.addEventListener("click", () => selectPreview(previewPosition - 1));
 galleryNext.addEventListener("click", () => selectPreview(previewPosition + 1));
+videoFullscreen.addEventListener("click", async () => {
+  if (imageDialog.classList.contains("video-dialog-expanded")) {
+    setVideoPageFullscreen(false);
+    return;
+  }
+  try {
+    if (document.fullscreenEnabled && expandedVideo.requestFullscreen) {
+      await expandedVideo.requestFullscreen();
+      return;
+    }
+    if (expandedVideo.webkitSupportsFullscreen && expandedVideo.webkitEnterFullscreen) {
+      expandedVideo.webkitEnterFullscreen();
+      return;
+    }
+  } catch {
+    // Use the available page area when the browser rejects native fullscreen.
+  }
+  if (imageDialog.open && !videoFullscreen.hidden) setVideoPageFullscreen(true);
+});
 imageDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && imageDialog.classList.contains("video-dialog-expanded")) {
+    event.preventDefault();
+    setVideoPageFullscreen(false);
+    return;
+  }
   if (previewItems.length < 2 || event.target === expandedVideo) return;
   if (event.key === "ArrowLeft" && !galleryPrevious.disabled) galleryPrevious.click();
   else if (event.key === "ArrowRight" && !galleryNext.disabled) galleryNext.click();
   else return;
   event.preventDefault();
 });
-for (const element of [expandedImage, expandedVideo]) {
-  element.addEventListener("error", () => {
-    imagePreviewStatus.textContent = t("previewFailed");
-    imagePreviewStatus.hidden = false;
-  });
-}
+expandedVideo.addEventListener("error", updateMediaPreview);
 imageDialog.addEventListener("close", () => {
   if (imageDialog.open) return;
   previewItems = [];
+  pendingPreviewImage = undefined;
   expandedImage.removeAttribute("src");
+  expandedImage.hidden = true;
   expandedVideo.pause();
+  if (inlinePreviewPlayer?.isConnected && expandedVideo.readyState >= 1) {
+    inlinePreviewPlayer.currentTime = expandedVideo.currentTime;
+  }
+  inlinePreviewPlayer = undefined;
   expandedVideo.removeAttribute("src");
   expandedVideo.load();
+  expandedVideo.hidden = true;
+  if (imageDialog.classList.contains("video-dialog-expanded")) setVideoPageFullscreen(false);
   imageDownloadAction.replaceChildren();
 });
 

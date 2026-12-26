@@ -1,9 +1,11 @@
 import re
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import ClassVar
 
 import msgspec
 from aiohttp import ClientError
+from astrbot.api import logger
 from msgspec import Struct
 
 from ..config import PluginConfig
@@ -13,6 +15,7 @@ from ..downloaders.ytdlp import read_subtitle_tracks
 from ..exception import ParseException
 from ..models import Author, ImageContent, Post, VideoContent
 from ..utils.cookie import CookieJar
+from ..utils.counts import parse_count
 from ..utils.time import parse_duration
 from ..utils.url import is_trusted_https_url
 from .base import BaseParser, Platform, handle
@@ -27,7 +30,7 @@ SUBTITLE_HOSTS = (
 
 _VIDEO_FORMAT = "bv*[height<=720]+ba/b[height<=720]"
 
-# 网页端 browse 与 search 接口共用的 InnerTube 客户端上下文。
+# The web browse and search endpoints share this InnerTube client context.
 _INNERTUBE_CONTEXT = {
     "client": {
         "hl": "zh-HK",
@@ -46,11 +49,26 @@ _INNERTUBE_CONTEXT = {
         "consistencyTokenJars": [],
     },
 }
-# 只搜索视频，排除 Shorts、频道和播放列表。
+# Request video results only.
 _VIDEO_FILTER = "EgIQAQ%3D%3D"
 _THUMBNAIL_HOSTS = ("ytimg.com", "ggpht.com", "googleusercontent.com")
 _VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 _CHANNEL_ID_PATTERN = re.compile(r"[\w-]+", re.ASCII)
+_VIEW_COUNT_PATTERN = re.compile(
+    r"(?:(?:收看|觀看)次數\s*[：:]\s*)?"
+    r"(?P<number>[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*"
+    r"(?P<unit>[KMB萬万億亿])?\s*(?:次(?:觀看|收看)?|views?)?",
+    re.IGNORECASE,
+)
+_VIEW_COUNT_UNITS = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+    "萬": 10_000,
+    "万": 10_000,
+    "億": 100_000_000,
+    "亿": 100_000_000,
+}
 
 
 class YouTubeParser(BaseParser):
@@ -159,12 +177,11 @@ class YouTubeParser(BaseParser):
             归一化后的视频候选列表，候选的正文内容为 None。
 
         Raises:
-            ParseException: 搜索接口返回非 200 状态、无效 JSON 或非对象响应。
+            ParseException: 搜索请求失败或接口响应无效。
         """
         if count < 1:
             return []
 
-        url = f"{self.BASE_URL}/youtubei/v1/search?prettyPrint=false"
         target_page = max(1, page)
         continuation: str | None = None
 
@@ -176,23 +193,11 @@ class YouTubeParser(BaseParser):
             else:
                 payload["continuation"] = continuation
 
-            async with self.session.post(
-                url,
-                json=payload,
-                headers=self.headers,
-                proxy=self.proxy,
-            ) as resp:
-                if resp.status != 200:
-                    raise ParseException(f"YouTube search returned HTTP {resp.status}")
-                try:
-                    data = msgspec.json.decode(await resp.read())
-                except msgspec.DecodeError as exc:
-                    raise ParseException(
-                        "YouTube search returned invalid JSON"
-                    ) from exc
-
-            if not isinstance(data, dict):
-                raise ParseException("YouTube search returned an invalid response")
+            try:
+                data = await self._fetch_search_response(payload)
+            except ParseException as exc:
+                logger.warning("[parser] %s", exc)
+                raise
 
             if current_page == target_page:
                 return self._parse_search_results(data)
@@ -202,6 +207,29 @@ class YouTubeParser(BaseParser):
                 return []
 
         return []
+
+    async def _fetch_search_response(self, payload: dict[str, object]) -> dict:
+        """Fetch one InnerTube search response and report upstream failures."""
+        try:
+            async with self.session.post(
+                f"{self.BASE_URL}/youtubei/v1/search?prettyPrint=false",
+                json=payload,
+                headers=self.headers,
+                proxy=self.proxy,
+            ) as resp:
+                if resp.status != 200:
+                    raise ParseException(f"YouTube search returned HTTP {resp.status}")
+                data = msgspec.json.decode(await resp.read())
+        except msgspec.DecodeError as exc:
+            raise ParseException("YouTube search returned invalid JSON") from exc
+        except (ClientError, TimeoutError) as exc:
+            raise ParseException(
+                f"YouTube search request failed ({type(exc).__name__})"
+            ) from exc
+
+        if not isinstance(data, dict):
+            raise ParseException("YouTube search returned an invalid response")
+        return data
 
     def _parse_search_results(self, data: dict) -> list[Post]:
         """将搜索响应中的视频条目归一化为候选列表。
@@ -235,6 +263,23 @@ class YouTubeParser(BaseParser):
         if not isinstance(video_id, str) or not _VIDEO_ID_PATTERN.fullmatch(video_id):
             return None
 
+        endpoint = video.get("navigationEndpoint")
+        watch_url = _get_path(endpoint, "commandMetadata", "webCommandMetadata", "url")
+        overlays = video.get("thumbnailOverlays")
+        if (
+            _get_path(endpoint, "reelWatchEndpoint") is not None
+            or (isinstance(watch_url, str) and watch_url.startswith("/shorts/"))
+            or (
+                isinstance(overlays, list)
+                and any(
+                    _get_path(overlay, "thumbnailOverlayTimeStatusRenderer", "style")
+                    == "SHORTS"
+                    for overlay in overlays
+                )
+            )
+        ):
+            return None
+
         title = _text(video.get("title")).strip() or "YouTube 视频"
         cover_url = _thumbnail_url(_get_path(video, "thumbnail", "thumbnails"))
         avatar_url = _thumbnail_url(
@@ -259,16 +304,25 @@ class YouTubeParser(BaseParser):
                 )
             )
 
-        channel_id = None
-        for run in _get_path(video, "ownerText", "runs") or []:
+        author_name = _text(video.get("ownerText")).strip()
+        owner_runs = _get_path(video, "ownerText", "runs")
+        linked_owners: list[tuple[str, str]] = []
+        for run in owner_runs if isinstance(owner_runs, list) else ():
+            name = _get_path(run, "text")
             candidate = _get_path(
                 run, "navigationEndpoint", "browseEndpoint", "browseId"
             )
-            if isinstance(candidate, str) and _CHANNEL_ID_PATTERN.fullmatch(candidate):
-                channel_id = candidate
-                break
-
-        author_name = _text(video.get("ownerText")).strip()
+            if (
+                isinstance(name, str)
+                and isinstance(candidate, str)
+                and _CHANNEL_ID_PATTERN.fullmatch(candidate)
+            ):
+                linked_owners.append((name.strip(), candidate))
+        channel_id = (
+            linked_owners[0][1]
+            if len(linked_owners) == 1 and linked_owners[0][0] == author_name
+            else None
+        )
         author = (
             Author(
                 author_name,
@@ -284,16 +338,6 @@ class YouTubeParser(BaseParser):
             else None
         )
 
-        # 直播与首映显示的是当前观看或等待人数，不能当作视频播放量。
-        view_text = _text(video.get("viewCountText"))
-        view_count = None
-        if view_text and not any(
-            marker in view_text.lower()
-            for marker in ("正在觀看", "位用戶", "watching", "等待", "waiting")
-        ):
-            view_count_match = re.search(r"(?<![\d.])\d+(?:,\d+)*(?![\d.])", view_text)
-            if view_count_match:
-                view_count = int(view_count_match.group(0).replace(",", ""))
         summary = _text(
             _get_path(video, "detailedMetadataSnippets", 0, "snippetText")
         ).strip()
@@ -312,7 +356,7 @@ class YouTubeParser(BaseParser):
             author=author,
             summary=summary,
             duration=parse_duration(_text(video.get("lengthText"))),
-            view_count=view_count,
+            view_count=_search_view_count(_text(video.get("viewCountText"))),
         )
 
     async def _fetch_author_info(self, channel_id: str):
@@ -381,6 +425,19 @@ class BrowseResponse(Struct):
     @property
     def description(self) -> str:
         return self.metadata.channelMetadataRenderer.description
+
+
+def _search_view_count(label: str) -> int | None:
+    """Read a numeric YouTube view label, excluding live and premiere audiences."""
+    match = _VIEW_COUNT_PATTERN.fullmatch(label.strip())
+    if match is None:
+        return None
+
+    number = match["number"].replace(",", "")
+    unit = match["unit"]
+    if unit is None:
+        return parse_count(number)
+    return int(Decimal(number) * _VIEW_COUNT_UNITS[unit.lower()])
 
 
 def _text(value: object) -> str:

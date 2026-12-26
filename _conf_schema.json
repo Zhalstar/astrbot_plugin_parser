@@ -99,8 +99,16 @@
                 "description": "单媒体发送方式",
                 "hint": "适用于只有一项主媒体且正文至多是一段简短配文的帖子。仅发媒体在失败时回退到预览或文字，智能发送按内容决定是否用信息卡，完整展示优先保留元数据、说明和评论。",
                 "type": "string",
-                "options": ["media_only", "smart", "full"],
-                "labels": ["仅发媒体", "智能发送", "完整展示"],
+                "options": [
+                    "media_only",
+                    "smart",
+                    "full"
+                ],
+                "labels": [
+                    "仅发媒体",
+                    "智能发送",
+                    "完整展示"
+                ],
                 "default": "smart"
             },
             "card_page_height": {
@@ -1125,6 +1133,39 @@
                         "default": true
                     }
                 }
+            },
+            "telegram": {
+                "name": "Telegram",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "api_id": {
+                        "description": "Telegram API ID",
+                        "hint": "可选；下载 >10MB 大视频或扫码登录时必填（在 my.telegram.org 申请）",
+                        "type": "string",
+                        "default": ""
+                    },
+                    "api_hash": {
+                        "description": "Telegram API Hash",
+                        "hint": "可选；与 API ID 配套使用",
+                        "type": "string",
+                        "default": ""
+                    },
+                    "cookies": {
+                        "description": "Telethon StringSession",
+                        "hint": "可选；可通过「扫码登录 Telegram」自动写入，用于下载 >10MB 视频与私密频道",
+                        "type": "string",
+                        "default": ""
+                    }
+                }
             }
         },
         "default": [
@@ -1360,6 +1401,14 @@
                 "__template_key": "steam",
                 "enable": false,
                 "use_proxy": true
+            },
+            {
+                "__template_key": "telegram",
+                "enable": false,
+                "use_proxy": true,
+                "api_id": "",
+                "api_hash": "",
+                "cookies": ""
             }
         ]
     }

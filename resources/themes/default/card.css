@@ -25,7 +25,16 @@ h2 { margin: 0; font-size: 24px; }
 .image-description { font-size: 22px; line-height: 1.45; color: #666; white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy.video-summary { line-height: 1.5; }
 .markdown a { color: #0065cf; }
-.markdown blockquote, .repost { background: #f1f6f9; padding: 10px 14px; border-left: 4px solid #6994ab; }
+.markdown blockquote { background: #f1f6f9; padding: 10px 14px; border-left: 4px solid #6994ab; }
+.repost { border-left: 4px solid #bdcdd9; padding-left: 18px; margin-bottom: 15px; }
+.repost:last-child { margin-bottom: 0; }
+.repost > h2 { margin-bottom: 8px; font-size: 20px; font-weight: 400; color: #59697d; }
+.repost .header { min-height: 48px; gap: 10px; }
+.repost .header .avatar { width: 48px; height: 48px; }
+.repost .header .name { font-size: 24px; line-height: 30px; }
+.repost .logo { max-width: 48px; height: 32px; }
+.repost h1 { font-size: 26px; line-height: 32px; }
+.repost .media { height: auto; }
 .media { display: block; max-width: 100%; margin: 0 auto; }
 figure { margin: 0; }
 .photo { padding: 4px 0; }

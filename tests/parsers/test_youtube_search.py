@@ -213,6 +213,80 @@ async def test_search_returns_normalized_video_candidates(
 
 
 @pytest.mark.asyncio
+async def test_search_normalizes_compact_view_counts(make_parser, http, response):
+    parser = make_parser(YouTubeParser)
+    labels = (
+        "觀看次數：1.2萬次",
+        "2.5K views",
+        "3M views",
+        "0 次觀看",
+        "1.2 位用戶正在觀看",
+    )
+    videos = [
+        _video(f"video-{index}", viewCountText={"simpleText": label})
+        for index, label in enumerate(labels)
+    ]
+    http.post.side_effect = [response(_payload(videos))]
+
+    posts = await parser.search("python")
+
+    assert [post.view_count for post in posts] == [12_000, 2_500, 3_000_000, 0, None]
+
+
+@pytest.mark.asyncio
+async def test_search_excludes_short_video_renderers(make_parser, http, response):
+    parser = make_parser(YouTubeParser)
+    videos = [
+        _video(
+            "short-link",
+            navigationEndpoint={
+                "commandMetadata": {"webCommandMetadata": {"url": "/shorts/short-link"}}
+            },
+        ),
+        _video(
+            "short-reel",
+            navigationEndpoint={"reelWatchEndpoint": {"videoId": "short-reel"}},
+        ),
+        _video(
+            "short-overlay",
+            thumbnailOverlays=[
+                {"thumbnailOverlayTimeStatusRenderer": {"style": "SHORTS"}}
+            ],
+        ),
+        _video("regular", lengthText={"simpleText": "0:17"}),
+    ]
+    http.post.side_effect = [response(_payload(videos))]
+
+    posts = await parser.search("python")
+
+    assert [post.source_id for post in posts] == ["regular"]
+
+
+@pytest.mark.asyncio
+async def test_search_keeps_collaborator_label_unlinked(make_parser, http, response):
+    parser = make_parser(YouTubeParser)
+    alice = {
+        "text": "Alice",
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "UCalice"}},
+    }
+    bob = {
+        "text": "Bob",
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "UCbob"}},
+    }
+    videos = [
+        _video("collab", ownerText={"runs": [alice, {"text": " and "}, bob]}),
+        _video("others", ownerText={"runs": [alice, {"text": " and others"}]}),
+    ]
+    http.post.side_effect = [response(_payload(videos))]
+
+    posts = await parser.search("python")
+
+    assert [post.author.name for post in posts] == ["Alice and Bob", "Alice and others"]
+    assert all(post.author.source_id is None for post in posts)
+    assert all(post.author.profile_url is None for post in posts)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("continuation_style", ["append", "reload"])
 async def test_search_follows_continuation_to_requested_page(
     continuation_style, make_parser, http, response
@@ -385,12 +459,14 @@ async def test_search_dedupes_and_skips_invalid_or_untrusted_videos(
 
 
 @pytest.mark.asyncio
-async def test_search_rejects_http_error(make_parser, http, response):
+async def test_search_rejects_http_error(make_parser, http, response, caplog):
     parser = make_parser(YouTubeParser)
     http.post.side_effect = [response({}, status=400)]
 
     with pytest.raises(ParseException, match="YouTube search returned HTTP 400"):
         await parser.search("python")
+
+    assert "YouTube search returned HTTP 400" in caplog.text
 
 
 @pytest.mark.asyncio
