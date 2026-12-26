@@ -222,11 +222,23 @@ class NetworkConfig(ConfigNode):
     proxy: str
 
 
+class TranslateConfig(ConfigNode):
+    """Configure machine translation for supported parsers."""
+
+    enable: bool
+    provider_id: str
+    target_language: str
+    card_auto: bool
+    card_mode: Literal["original", "translation", "bilingual"]
+    web_on_demand: bool
+
+
 class PluginConfig(ConfigNode):
     rules: ParseRules
     collection: CollectionConfig
     send: SendConfig
     network: NetworkConfig
+    translate: TranslateConfig
 
     parsers_template: list[dict[str, Any]]
 

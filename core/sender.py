@@ -968,7 +968,19 @@ class MessageSender:
         card = None
         if card_post is not None:
             try:
-                card = await self.renderer.render_card(card_post)
+                translations = {}
+                translator = self.service.translator
+                if translator.card_enabled:
+                    try:
+                        translations = await translator.translate_post(card_post)
+                    except Exception:
+                        logger.exception("Failed to translate parser preview card")
+                if translations:
+                    card = await self.renderer.render_card(
+                        card_post, translations=translations
+                    )
+                else:
+                    card = await self.renderer.render_card(card_post)
                 if card and not card.paths:
                     card = None
             except Exception:

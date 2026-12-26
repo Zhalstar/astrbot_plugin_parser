@@ -5,6 +5,30 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 
+FALLBACK_FONT_FILENAME = "NotoSans-Regular.ttf"
+"""Bundled fallback font (fork.2 rule) for symbols and extended Latin."""
+
+FONT_FAMILY_CHAIN = (
+    '"HYSongYunLangHeiW", "Noto Sans", "Yu Gothic Medium", "Meiryo", '
+    '"MS Gothic", "Arial Unicode MS", sans-serif'
+)
+"""CSS font-family chain: bundled Noto Sans, then Japanese and Unicode system fonts."""
+
+
+def load_fallback_font(font_path: Path) -> bytes | None:
+    """Read the bundled fallback font next to the configured main font.
+
+    Args:
+        font_path: Path to the configured primary font.
+
+    Returns:
+        Font bytes, or None when the optional fallback file is absent.
+    """
+    try:
+        return (font_path.parent / FALLBACK_FONT_FILENAME).read_bytes()
+    except OSError:
+        return None
+
 
 @cache
 def load_theme(resource_dir: Path, name: str) -> tuple[Template, str]:

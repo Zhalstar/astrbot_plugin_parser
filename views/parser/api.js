@@ -19,6 +19,10 @@ export function getComments(id, cursor) {
   return bridge.apiGet("comments", { id, cursor });
 }
 
+export function translateContent(id, keys) {
+  return bridge.apiPost("translate", { id, keys });
+}
+
 export function getSearchThumbnail(candidateId, kind) {
   const query = { id: candidateId };
   if (kind) query.kind = kind;

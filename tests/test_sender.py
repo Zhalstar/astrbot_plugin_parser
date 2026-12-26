@@ -31,6 +31,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     PostReferenceContent,
     StickerContent,
     TextContent,
+    Translation,
     VideoContent,
 )
 from data.plugins.astrbot_plugin_parser.core.renderer import (
@@ -1643,3 +1644,91 @@ async def test_search_candidate_send_and_recall_support_qq_official_group(
         "group_openid": "group-openid",
         "message_id": "sent-message-id",
     }
+
+
+@pytest.mark.asyncio
+async def test_card_translation_passes_translations_to_renderer(
+    make_parser_config, monkeypatch, tmp_path
+):
+    config = make_parser_config("pixiv")
+    config.translate.enable = True
+    config.translate.card_auto = True
+    sender = _make_sender(config)
+    content = TextContent("Hello world")
+    card = tmp_path / "card.png"
+    card.write_bytes(b"card")
+    render = AsyncMock(
+        return_value=RenderedCard((card,), frozenset(), frozenset({id(content)}))
+    )
+    monkeypatch.setattr(sender.renderer, "render_card", render)
+    translation = Translation("你好世界", source_language="英文", language_code="en")
+    translate_post = AsyncMock(return_value={id(content): translation})
+    monkeypatch.setattr(sender.service.translator, "translate_post", translate_post)
+    event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
+    result = Post(Platform("pixiv", "Pixiv"), title="Post title", contents=[content])
+
+    assert await sender.send_post(event, result)
+
+    translate_post.assert_awaited_once()
+    render.assert_awaited_once()
+    (card_post,) = render.await_args.args
+    assert card_post.contents == [content]
+    assert render.await_args.kwargs == {"translations": {id(content): translation}}
+    (segment,) = event.send.await_args.args[0]
+    assert isinstance(segment, Image)
+
+
+@pytest.mark.asyncio
+async def test_card_translation_failure_still_renders_original_card(
+    make_parser_config, monkeypatch, tmp_path
+):
+    config = make_parser_config("pixiv")
+    config.translate.enable = True
+    config.translate.card_auto = True
+    sender = _make_sender(config)
+    content = TextContent("Hello world")
+    card = tmp_path / "card.png"
+    card.write_bytes(b"card")
+    render = AsyncMock(
+        return_value=RenderedCard((card,), frozenset(), frozenset({id(content)}))
+    )
+    monkeypatch.setattr(sender.renderer, "render_card", render)
+    monkeypatch.setattr(
+        sender.service.translator,
+        "translate_post",
+        AsyncMock(side_effect=RuntimeError("provider failed")),
+    )
+    event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
+    result = Post(Platform("pixiv", "Pixiv"), title="Post title", contents=[content])
+
+    assert await sender.send_post(event, result)
+
+    render.assert_awaited_once()
+    assert render.await_args.kwargs == {}
+    (segment,) = event.send.await_args.args[0]
+    assert isinstance(segment, Image)
+
+
+@pytest.mark.asyncio
+async def test_card_translation_disabled_does_not_call_translator(
+    make_parser_config, monkeypatch, tmp_path
+):
+    config = make_parser_config("pixiv")
+    sender = _make_sender(config)
+    content = TextContent("Hello world")
+    card = tmp_path / "card.png"
+    card.write_bytes(b"card")
+    render = AsyncMock(
+        return_value=RenderedCard((card,), frozenset(), frozenset({id(content)}))
+    )
+    monkeypatch.setattr(sender.renderer, "render_card", render)
+    translate_post = AsyncMock()
+    monkeypatch.setattr(sender.service.translator, "translate_post", translate_post)
+    event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
+    result = Post(Platform("pixiv", "Pixiv"), title="Post title", contents=[content])
+
+    assert await sender.send_post(event, result)
+
+    translate_post.assert_not_awaited()
+    render.assert_awaited_once()
+    assert render.await_args.kwargs == {}

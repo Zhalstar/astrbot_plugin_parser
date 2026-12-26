@@ -12,6 +12,8 @@ from data.plugins.astrbot_plugin_parser.core.cache import (
     ParserCache,
     PostKey,
     SearchPageKey,
+    TranslationCache,
+    TranslationKey,
 )
 from data.plugins.astrbot_plugin_parser.core.models import (
     Comment,
@@ -21,6 +23,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     Post,
     PostReferenceContent,
     TextContent,
+    Translation,
 )
 
 PLATFORM = Platform("example", "Example")
@@ -237,3 +240,88 @@ async def test_cache_close_cancels_outstanding_loads():
         await pending
     with pytest.raises(RuntimeError, match="closed"):
         await cache.get_post(POST_KEY, load=load)
+
+
+TRANSLATION_KEY = TranslationKey(
+    provider="provider",
+    target_language="简体中文",
+    content_digest="digest",
+)
+TRANSLATION = Translation("你好", source_language="英文", language_code="en")
+
+
+@pytest.mark.asyncio
+async def test_translation_cache_reuses_results_and_skips_failures():
+    cache = TranslationCache()
+    calls = 0
+
+    async def load():
+        nonlocal calls
+        calls += 1
+        return TRANSLATION
+
+    assert await cache.get(TRANSLATION_KEY, load=load) == TRANSLATION
+    assert await cache.get(TRANSLATION_KEY, load=load) == TRANSLATION
+    assert calls == 1
+    other = TranslationKey(
+        provider="provider",
+        target_language="English",
+        content_digest="digest",
+    )
+    assert await cache.get(other, load=load) == TRANSLATION
+    assert calls == 2
+
+    failed_key = TranslationKey(
+        provider="provider",
+        target_language="简体中文",
+        content_digest="failed",
+    )
+
+    async def fail():
+        return None
+
+    assert await cache.get(failed_key, load=fail) is None
+    assert await cache.get(failed_key, load=load) == TRANSLATION
+    await cache.aclose()
+
+
+@pytest.mark.asyncio
+async def test_translation_cache_coalesces_concurrent_loads_and_closes():
+    cache = TranslationCache()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def load():
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return TRANSLATION
+
+    first = asyncio.create_task(cache.get(TRANSLATION_KEY, load=load))
+    await started.wait()
+    second = asyncio.create_task(cache.get(TRANSLATION_KEY, load=load))
+    await asyncio.sleep(0.01)
+    release.set()
+    assert await asyncio.gather(first, second) == [TRANSLATION, TRANSLATION]
+    assert calls == 1
+
+    pending_key = TranslationKey(
+        provider="provider",
+        target_language="简体中文",
+        content_digest="pending",
+    )
+    blocked = asyncio.Event()
+
+    async def block():
+        blocked.set()
+        await asyncio.Future()
+
+    pending = asyncio.create_task(cache.get(pending_key, load=block))
+    await blocked.wait()
+    await cache.aclose()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    with pytest.raises(RuntimeError, match="closed"):
+        await cache.get(pending_key, load=load)

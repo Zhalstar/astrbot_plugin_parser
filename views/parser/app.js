@@ -1,4 +1,4 @@
-import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse } from "./api.js";
+import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse, translateContent } from "./api.js";
 import { renderGallery } from "./gallery.js";
 import { setIcon } from "./icons.js";
 import { setupPlatformManagement } from "./platforms.js";
@@ -34,6 +34,8 @@ let isComposing = false;
 let inputText = "";
 let resultData;
 let media = [];
+let onDemandTranslation = false;
+const translationCache = new Map();
 const mediaUpdates = [];
 let previewItems = [];
 let previewPosition = 0;
@@ -169,6 +171,67 @@ function renderArticle(html) {
     }
   }
   return article;
+}
+
+function translationLabel(translation) {
+  let language = translation.source_language || "";
+  if (translation.language_code && typeof Intl.DisplayNames === "function") {
+    try {
+      const name = new Intl.DisplayNames([locale], { type: "language" }).of(translation.language_code);
+      if (name) language = name;
+    } catch {
+      // Keep the server-provided language label.
+    }
+  }
+  if (language === "中文" || language === "汉文") return `【${t("mixedTranslation")}】`;
+  return language
+    ? `【${t("translatedFrom").replace("{language}", language)}】`
+    : `【${t("translated")}】`;
+}
+
+function translationBlock(
+  translation,
+  { markdown = false, className = "", withOriginal = false } = {},
+) {
+  const block = makeElement("div", className ? `translation ${className}` : "translation");
+  block.append(makeElement("div", "translation-label", translationLabel(translation)));
+  if (markdown && translation.html) {
+    block.append(renderArticle(translation.html));
+  } else {
+    block.append(makeElement("div", "copy", translation.text));
+  }
+  if (withOriginal) {
+    block.append(makeElement("div", "translation-divider", "────────────────────"));
+    block.append(makeElement("div", "translation-label", t("originalLabel")));
+  }
+  return block;
+}
+
+async function loadTranslations(keys) {
+  const missing = [...new Set(keys)].filter((key) => key && !translationCache.has(key));
+  if (missing.length) {
+    const job = currentJob;
+    if (!job) throw new Error("expiredResult");
+    const response = await translateContent(job, missing);
+    for (const [key, value] of Object.entries(response?.translations || {})) {
+      translationCache.set(key, value);
+    }
+  }
+  return new Map(
+    keys.filter((key) => translationCache.has(key)).map((key) => [key, translationCache.get(key)]),
+  );
+}
+
+function createTranslationToggle() {
+  const toggle = makeElement("button", "translation-toggle", t("translate"));
+  toggle.type = "button";
+  toggle.setAttribute("aria-label", t("translate"));
+  return toggle;
+}
+
+function setToggleLabel(toggle, key) {
+  toggle.textContent = t(key);
+  toggle.setAttribute("aria-label", t(key));
 }
 
 function mediaDownloadAction(index) {
@@ -307,6 +370,7 @@ function openMediaPreview(indexes, position = 0, { alt, sourceVideo } = {}) {
 
 function renderMedia(index, parent, stickerText = null) {
   const container = makeElement("div", stickerText === null ? "item" : "item comment-sticker-block");
+  container.dataset.mediaIndex = String(index);
   parent.append(container);
   const item = media[index];
   if (item.kind === "gallery") {
@@ -513,6 +577,7 @@ function renderComment(comment, replies = [], parent = null) {
   const content = makeElement("div", "comment-content");
   row.append(avatar, content);
   if (comment.author) content.append(makeElement("strong", "comment-author", comment.author));
+  const bodyStart = content.children.length;
 
   const details = makeElement("div", "comment-details");
   if (comment.pinned) {
@@ -592,6 +657,41 @@ function renderComment(comment, replies = [], parent = null) {
     }
   }
   if (body.childNodes.length) content.append(body);
+  if (onDemandTranslation && comment.translation_key) {
+    const toggle = createTranslationToggle();
+    let translationEl = null;
+    let shown = false;
+    toggle.addEventListener("click", async () => {
+      if (translationEl) {
+        shown = !shown;
+        translationEl.hidden = !shown;
+        setToggleLabel(toggle, shown ? "showOriginal" : "translate");
+        return;
+      }
+      if (toggle.disabled) return;
+      toggle.disabled = true;
+      setToggleLabel(toggle, "translating");
+      try {
+        const translations = await loadTranslations([comment.translation_key]);
+        const translation = translations.get(comment.translation_key);
+        if (!translation) throw new Error("translationFailed");
+        translationEl = translationBlock(translation, {
+          className: "comment-translation",
+          withOriginal: true,
+        });
+        content.insertBefore(translationEl, content.children[bodyStart] ?? null);
+        shown = true;
+        setToggleLabel(toggle, "showOriginal");
+      } catch (error) {
+        if (error?.message === "expiredResult") updateStatus("expiredResult", true);
+        else notify("translationFailed");
+        setToggleLabel(toggle, "translate");
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    details.append(toggle);
+  }
   if (details.childNodes.length) content.append(details);
   if (replies.length) {
     const replyList = makeElement("ul", "comments-list comment-replies");
@@ -631,7 +731,6 @@ function renderResult(data, fallbackUrl = "") {
     share.append(button, feedback);
     byline.append(share);
   }
-  if (byline.childNodes.length) heading.append(byline);
 
   panel.append(heading);
   const items = makeElement("div", "items");
@@ -641,6 +740,63 @@ function renderResult(data, fallbackUrl = "") {
   }
   for (const index of data.items) renderMedia(index, items);
   if (items.hasChildNodes()) panel.append(items);
+
+  const translatable = onDemandTranslation
+    ? data.items.flatMap((index) => {
+        const item = media[index];
+        if (!item?.translation_key || (item.kind !== "text" && item.kind !== "markdown")) return [];
+        return [{ index, key: item.translation_key, markdown: item.kind === "markdown" }];
+      })
+    : [];
+  if (translatable.length) {
+    const toggle = createTranslationToggle();
+    let shown = false;
+    let loaded = false;
+    const blocks = [];
+    toggle.addEventListener("click", async () => {
+      if (loaded) {
+        shown = !shown;
+        for (const block of blocks) block.hidden = !shown;
+        setToggleLabel(toggle, shown ? "showOriginal" : "translate");
+        return;
+      }
+      if (toggle.disabled) return;
+      toggle.disabled = true;
+      setToggleLabel(toggle, "translating");
+      try {
+        const translations = await loadTranslations(translatable.map((entry) => entry.key));
+        if (!translations.size) throw new Error("translationFailed");
+        for (const entry of translatable) {
+          const translation = translations.get(entry.key);
+          if (!translation) continue;
+          const container = [...items.children].find(
+            (child) => child.dataset.mediaIndex === String(entry.index),
+          );
+          if (!container) continue;
+          const block = translationBlock(translation, {
+            markdown: entry.markdown,
+            withOriginal: true,
+          });
+          container.insertBefore(block, container.firstChild);
+          blocks.push(block);
+        }
+        if (!blocks.length) throw new Error("translationFailed");
+        loaded = true;
+        shown = true;
+        setToggleLabel(toggle, "showOriginal");
+      } catch (error) {
+        for (const block of blocks) block.remove();
+        blocks.length = 0;
+        if (error?.message === "expiredResult") updateStatus("expiredResult", true);
+        else notify("translationFailed");
+        setToggleLabel(toggle, "translate");
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    byline.append(toggle);
+  }
+  if (byline.childNodes.length) heading.append(byline);
 
   const stats = makeElement("div", "post-stats");
   const interactions = makeElement("div", "post-interactions");
@@ -716,6 +872,9 @@ function renderResult(data, fallbackUrl = "") {
       try {
         const response = await getComments(job, cursor);
         if (currentJob !== job || data.comment_cursor !== cursor) return;
+        if (typeof response.translation_on_demand === "boolean") {
+          onDemandTranslation = response.translation_on_demand;
+        }
         mergeMedia(response.media);
         added = response.comments;
         comments.push(...added);
@@ -834,6 +993,8 @@ async function parseInput(text, platform, candidateId) {
   currentJob = undefined;
   resultData = undefined;
   media = [];
+  onDemandTranslation = false;
+  translationCache.clear();
   updateStatus("parsing");
   try {
     const { id } = await startParse({ text: inputText, platform, candidateId });
@@ -841,6 +1002,9 @@ async function parseInput(text, platform, candidateId) {
     while (true) {
       const state = await getResult(id);
       mergeMedia(state.media);
+      if (typeof state.translation_on_demand === "boolean") {
+        onDemandTranslation = state.translation_on_demand;
+      }
       if (state.result && !resultData) {
         resultData = state.result;
         showResult();
