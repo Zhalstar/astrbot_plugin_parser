@@ -1,9 +1,11 @@
 {% macro page(blocks) -%}
 <main class="page" id="page">
-    {%- for block in blocks %}
-    <div class="block" id="block-{{ loop.index0 }}">{{ block }}</div>
-    {%- endfor %}
+    {{- blocks | join -}}
 </main>
+{%- endmacro %}
+
+{% macro block(index, body) -%}
+<div class="block" id="block-{{ index }}">{{ body }}</div>
 {%- endmacro %}
 
 {% macro header(author, picture, published_at, logo) -%}
@@ -64,8 +66,11 @@
 </div>
 {%- endmacro %}
 
-{% macro repost_heading(label) -%}
-<h2 class="repost">{{ label }}</h2>
+{% macro reference(label, blocks) -%}
+<section class="repost">
+    <h2>{{ label }}</h2>
+    {{- blocks | join -}}
+</section>
 {%- endmacro %}
 
 {% macro comment_heading(total) -%}

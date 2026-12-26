@@ -3,7 +3,7 @@
 import asyncio
 import re
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -53,7 +53,18 @@ from .theme import load_theme
 if TYPE_CHECKING:
     from ..service import ParserService
 
-type _Block = Markup | TextContent
+type _Block = Markup | TextContent | _ReferenceBlock
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Reference:
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ReferenceBlock:
+    reference: _Reference
+    body: _Block
 
 
 class _ImageDescription(TextContent):
@@ -259,11 +270,13 @@ class PostCardRenderer:
             "css": css,
         }
         height_limit = self.cfg.send.card_page_height
-        pages: list[list[Markup]] = []
+        pages: list[list[_Block]] = []
         comment_pages = 0
-        combined = [self._block_html(block, markup) for block in (*blocks, *comments)]
+        combined = [*blocks, *comments]
         if combined:
-            layout = blitz_py.Template(markup.page(combined), height=1, **options)
+            layout = blitz_py.Template(
+                self._page_html(combined, markup), height=1, **options
+            )
             _, _, _, height = layout.get_box("page")
             del layout
             if height <= height_limit:
@@ -281,7 +294,7 @@ class PostCardRenderer:
         paths: list[Path] = []
         try:
             for page in pages:
-                data = blitz_py.render_png(markup.page(page), **options)
+                data = blitz_py.render_png(self._page_html(page, markup), **options)
                 path = self.cfg.temp_dir / f"card_{uuid4().hex}.png"
                 paths.append(path)
                 path.write_bytes(data)
@@ -303,23 +316,23 @@ class PostCardRenderer:
         markup: Any,
         options: dict[str, Any],
         height_limit: int,
-    ) -> list[list[Markup]]:
-        pages: list[list[Markup]] = []
+    ) -> list[list[_Block]]:
+        pages: list[list[_Block]] = []
         pending = deque(blocks)
-        page: list[Markup] = []
+        page: list[_Block] = []
         while pending:
-            batch = [self._block_html(block, markup) for block in islice(pending, 16)]
+            batch = list(islice(pending, 16))
             layout = blitz_py.Template(
-                markup.page([*page, *batch]), height=height_limit, **options
+                self._page_html([*page, *batch], markup), height=height_limit, **options
             )
             boxes = layout.boxes()
             del layout
-            for index, block_html in enumerate(batch, len(page)):
+            for index, block in enumerate(batch, len(page)):
                 _, y, _, height = boxes[f"block-{index}"]
                 # Leave space for spacing and padding below the block.
                 if y + height > height_limit - 80:
                     break
-                page.append(block_html)
+                page.append(block)
                 pending.popleft()
             else:
                 continue
@@ -433,8 +446,8 @@ class PostCardRenderer:
                 continue
             match item:
                 case PostReferenceContent() if include_reference or item.is_embedded:
-                    yield markup.repost_heading(reference_heading(item))
-                    yield from self._post_blocks(
+                    reference = _Reference(reference_heading(item))
+                    children = self._post_blocks(
                         item.post,
                         assets,
                         resources,
@@ -443,6 +456,9 @@ class PostCardRenderer:
                         markup,
                         include_reference=include_reference and item.is_embedded,
                     )
+                    yield _ReferenceBlock(reference, next(children, Markup()))
+                    for child in children:
+                        yield _ReferenceBlock(reference, child)
                 case (
                     MarkdownContent(text=markdown) | TextContent(markdown=markdown)
                 ) if markdown:
@@ -679,8 +695,34 @@ class PostCardRenderer:
             separated,
         )
 
+    def _page_html(self, blocks: list[_Block], markup: Any) -> Markup:
+        def render(entries: Iterable[tuple[int, _Block]]) -> Iterator[Markup]:
+            for reference, group in groupby(
+                entries,
+                key=lambda entry: (
+                    entry[1].reference
+                    if isinstance(entry[1], _ReferenceBlock)
+                    else None
+                ),
+            ):
+                if reference is None:
+                    for index, block in group:
+                        assert not isinstance(block, _ReferenceBlock)
+                        yield markup.block(index, self._block_html(block, markup))
+                else:
+                    yield markup.reference(
+                        reference.label,
+                        render(
+                            (index, block.body)
+                            for index, block in group
+                            if isinstance(block, _ReferenceBlock)
+                        ),
+                    )
+
+        return markup.page(render(enumerate(blocks)))
+
     @staticmethod
-    def _block_html(block: _Block, markup: Any) -> Markup:
+    def _block_html(block: Markup | TextContent, markup: Any) -> Markup:
         match block:
             case Markup():
                 return block
@@ -693,8 +735,12 @@ class PostCardRenderer:
                     isinstance(block, _VideoAISummary),
                 )
 
-    @staticmethod
-    def _split_block(block: _Block) -> tuple[_Block, _Block] | None:
+    def _split_block(self, block: _Block) -> tuple[_Block, _Block] | None:
+        if isinstance(block, _ReferenceBlock):
+            if split := self._split_block(block.body):
+                first, second = split
+                return replace(block, body=first), replace(block, body=second)
+            return None
         if not isinstance(block, TextContent) or len(block.text) < 2:
             return None
         text = block.text

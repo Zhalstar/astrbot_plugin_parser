@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import blitz_py
 import pytest
+from bs4 import BeautifulSoup
 from PIL import Image, ImageChops
 
 from data.plugins.astrbot_plugin_parser.core.models import (
@@ -70,6 +71,8 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
                     favorite_count=0,
                     approximate_counts={"share_count": "999+"},
                     comment_count=17,
+                    device="Quoted device",
+                    comments=[Comment("Quoted reader")],
                 ),
                 relation="repost",
             ),
@@ -147,11 +150,18 @@ async def test_comment_card_uses_total_and_draws_inline_sticker_and_reply_pictur
     assert markup.count('<svg width="22" height="22"') == 8
     assert "<span>0</span>" not in markup
     assert "<span>-</span>" not in markup
-    assert markup.count('class="comment-title"') == 1
+    assert markup.count('class="comment-title"') == 2
+    document = BeautifulSoup(markup, "html.parser")
+    assert document.select_one(".repost .post-device").get_text() == "Quoted device"
+    assert document.select_one(".repost .comment .name").get_text() == "Quoted reader"
     ordered = [
+        '<section class="repost">',
         "Original body",
+        '<span class="post-device">Quoted device</span>',
         "<span>9999</span>",
         "<span>999+</span>",
+        "评论区 17",
+        "Quoted reader",
         "Final paragraph",
         "<span>4.6w</span>",
         '<span class="post-device">iPhone &amp; QQ</span>',
@@ -407,6 +417,64 @@ async def test_render_card_draws_local_media_and_referenced_post(
                 for color in ((25, 165, 67), media_color, (20, 100, 205))
             ]
             assert 0 <= positions[0] < positions[1] < positions[2]
+
+
+@pytest.mark.asyncio
+async def test_paginated_reference_keeps_nested_layout_and_reading_order(
+    make_parser_config, plugin_dir, monkeypatch
+):
+    config = make_parser_config("bilibili")
+    config.send.card_page_height = 640
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    documents = []
+    render_png = blitz_py.render_png
+
+    def capture(document, **options):
+        documents.append(document)
+        return render_png(document, **options)
+
+    monkeypatch.setattr(blitz_py, "render_png", capture)
+    platform = Platform("bilibili", "Bilibili")
+    lines = [f"Quoted paragraph {index:02}" for index in range(32)]
+    quote = TextContent("\n".join(lines))
+    quoted_post = Post(platform, contents=[quote])
+    embedded_post = Post(
+        platform,
+        contents=[PostReferenceContent(quoted_post, relation="quote")],
+    )
+    post = Post(
+        platform,
+        contents=[
+            TextContent("Before the reference"),
+            PostReferenceContent(embedded_post, relation="embed"),
+            TextContent("After the reference"),
+        ],
+    )
+
+    rendered = await renderer.render_card(post)
+
+    assert rendered is not None and id(quote) in rendered.content_ids
+    quoted_pages = [
+        document for document in documents if "Quoted paragraph" in document
+    ]
+    assert len(quoted_pages) > 1
+    for document in quoted_pages:
+        assert document.count('<section class="repost">') == 2
+        assert "<h2>嵌入作品</h2>" in document and "<h2>引用原帖</h2>" in document
+        assert document.index("Quoted paragraph") < document.index("</section>")
+    combined = "".join(documents)
+    assert all(combined.count(line) == 1 for line in lines)
+    positions = [combined.index(line) for line in lines]
+    assert positions == sorted(positions)
+    assert combined.index("Before the reference") < combined.index(
+        '<section class="repost">'
+    )
+    assert combined.rindex("</section>") < combined.index("After the reference")
+    for path in rendered.paths:
+        with Image.open(path) as image:
+            assert image.height <= config.send.card_page_height
 
 
 @pytest.mark.asyncio
