@@ -43,3 +43,8 @@ export function safeUrl(value) {
     return "";
   }
 }
+
+export function mediaUrl(item) {
+  return item?.preview_status === "ready" && /^\/api\/v1\/files\/tokens\/[a-f0-9-]+$/i.test(item.url || "")
+    ? item.url : "";
+}

@@ -70,7 +70,7 @@ flowchart TB
 
 服务层缓存近期帖子和搜索页。帖子按解析路由、原始输入和评论采集配置区分，保留分集和查询参数造成的差异。搜索页按平台、查询词、页码和请求条数区分，保留平台返回的整批候选。缓存按平台配置的凭据隔离，保存新凭据或切换平台启用状态时清理该平台的条目。旧搜索接口的空列表可能来自上游错误，因此服务层只缓存非空结果。 [缓存](core/cache.py) · [服务层](core/service.py)
 
-WebUI 的解析任务用 `WebItem` 保存有序的展示条目，用 `WebAsset` 保存按 `MediaSource` 共享的文件状态。结果响应按条目顺序生成 `media` 表，正文和封面等位置通过索引引用该表。预览按条目的展示类型发布，下载按索引找到对应资源。 [WebUI 控制器](core/web_controller.py)
+WebUI 的解析任务用 `WebItem` 保存有序的展示条目，用 `WebAsset` 保存按 `MediaSource` 共享的文件状态。结果响应按条目顺序生成 `media` 表，正文和封面等位置通过索引引用该表。图集条目通过 `items` 和 `soundtrack` 引用同一张表，`background_start` 表示配乐起点。预览按条目的展示类型发布，下载按索引找到对应资源。 [WebUI 控制器](core/web_controller.py)
 
 ## 插件文件结构
 
@@ -148,7 +148,7 @@ astrbot_plugin_parser/
 
 平台提供独立相册、轮播或附件批次时，用 `GalleryContent` 按来源顺序保存静图、动图、实况照片和视频，可附带共享配乐和以秒为单位的播放起点。图集作为一项存入正文，正文插图继续留在原段落位置。信息卡按原顺序渲染图集条目，公开服务按相同顺序返回原有的扁平媒体列表。 [内容组件](core/models/content.py) · [图集遍历](core/utils/gallery.py)
 
-解析器可用 `live_photo()` 配对原始短片和静态预览，构造 `LivePhotoContent`。发送器为全部由实况照片组成的有声图集调用 `combine_live_photos()`，按图集的配乐起点混音。合成失败或超限时逐项发送原图集。共享配乐保留在解析结果中，聊天只在合成视频时使用它。带配乐的单张静图沿用单图发送策略。WebUI 逐项预览原媒体。以视频编码的动图使用 `VideoContent(animated=True)`，发送失败时可回退到封面。 [发送器](core/sender.py) · [实况照片工具](core/utils/live_photo.py)
+解析器可用 `live_photo()` 配对原始短片和静态预览，构造 `LivePhotoContent`。发送器为全部由实况照片组成的有声图集调用 `combine_live_photos()`，按图集的配乐起点混音。合成失败或超限时逐项发送原图集。共享配乐保留在解析结果中，聊天只在合成视频时使用它。带配乐的单张静图沿用单图发送策略。WebUI 在浏览器中播放配乐和原媒体，无配乐或配乐无法播放时使用缩略图网格。以视频编码的动图使用 `VideoContent(animated=True)`，发送失败时可回退到封面。 [发送器](core/sender.py) · [实况照片工具](core/utils/live_photo.py)
 
 ## 新增平台
 

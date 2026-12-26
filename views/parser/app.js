@@ -1,8 +1,9 @@
 import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse } from "./api.js";
+import { renderGallery } from "./gallery.js";
 import { setIcon } from "./icons.js";
 import { setupPlatformManagement } from "./platforms.js";
 import { setupSamples } from "./samples.js";
-import { action, bridge, byId, makeElement, safeUrl, t, translate } from "./ui.js";
+import { action, bridge, byId, makeElement, mediaUrl, safeUrl, t, translate } from "./ui.js";
 
 const input = byId("source");
 const status = byId("status");
@@ -11,7 +12,13 @@ const resultContent = byId("result-content");
 const imageDialog = byId("image-dialog");
 const imageDownloadAction = byId("image-download-action");
 const imageDownloadStatus = byId("image-download-status");
+const imagePreviewStatus = byId("image-preview-status");
 const expandedImage = byId("expanded-image");
+const expandedVideo = byId("expanded-video");
+const galleryNavigation = byId("gallery-navigation");
+const galleryPrevious = byId("gallery-previous");
+const galleryNext = byId("gallery-next");
+const galleryPosition = byId("gallery-position");
 const toast = byId("toast");
 const parseButton = byId("parse-button");
 const platformSearchButton = byId("platform-search-button");
@@ -27,6 +34,10 @@ let inputText = "";
 let resultData;
 let media = [];
 const mediaUpdates = [];
+let previewItems = [];
+let previewPosition = 0;
+let previewAlt;
+let pauseGallery;
 let selectedPlatform;
 let activeSearch;
 let showingSearchCandidates = false;
@@ -137,11 +148,6 @@ async function copy(text) {
   }
 }
 
-function mediaUrl(item) {
-  return item?.preview_status === "ready" && /^\/api\/v1\/files\/tokens\/[a-f0-9-]+$/i.test(item.url || "")
-    ? item.url : "";
-}
-
 function localText(key, className) {
   const node = makeElement("p", className);
   node.dataset.i18n = key;
@@ -161,10 +167,94 @@ function renderArticle(html) {
   return article;
 }
 
+function mediaDownloadAction(index) {
+  const job = currentJob;
+  const name = media[index].name;
+  const download = action("download", "download", async () => {
+    download.disabled = true;
+    imageDownloadStatus.hidden = true;
+    try {
+      await downloadMedia(job, index, name);
+    } catch {
+      if (imageDialog.open && imageDownloadAction.contains(download)) {
+        imageDownloadStatus.hidden = false;
+      } else {
+        notify("downloadFailed");
+      }
+    } finally {
+      download.disabled = false;
+    }
+  });
+  return download;
+}
+
+function updateMediaPreview() {
+  const index = previewItems[previewPosition];
+  const item = media[index];
+  if (!item) return;
+  const url = mediaUrl(item);
+  const video = item.kind === "video";
+  const poster = video ? mediaUrl(media[item.cover]) : "";
+  const imageUrl = video ? (url ? "" : poster) : url;
+  const videoUrl = video ? url : "";
+  if (expandedImage.getAttribute("src") !== (imageUrl || null)) {
+    if (imageUrl) expandedImage.src = imageUrl;
+    else expandedImage.removeAttribute("src");
+  }
+  if (expandedVideo.getAttribute("src") !== (videoUrl || null)) {
+    expandedVideo.pause();
+    if (videoUrl) expandedVideo.src = videoUrl;
+    else {
+      expandedVideo.removeAttribute("src");
+      expandedVideo.load();
+    }
+  }
+  if (poster) expandedVideo.poster = poster;
+  else expandedVideo.removeAttribute("poster");
+  expandedImage.alt = imageUrl ? (previewAlt ?? (item.alt || t("image"))) : "";
+  expandedImage.hidden = !imageUrl;
+  expandedVideo.hidden = !videoUrl;
+  imagePreviewStatus.hidden = Boolean(url);
+  imagePreviewStatus.textContent = t(item.status === "pending" ? "loadingMedia" : "previewFailed");
+  if (item.status !== "ready") imageDownloadAction.replaceChildren();
+  else if (imageDownloadAction.dataset.item !== String(index) || !imageDownloadAction.firstChild) {
+    imageDownloadAction.replaceChildren(mediaDownloadAction(index));
+    imageDownloadAction.dataset.item = String(index);
+    translate(imageDownloadAction);
+  }
+}
+
+function selectPreview(position) {
+  expandedVideo.pause();
+  if (expandedVideo.readyState >= 1) expandedVideo.currentTime = 0;
+  previewPosition = position;
+  galleryPrevious.disabled = position === 0;
+  galleryNext.disabled = position === previewItems.length - 1;
+  galleryPosition.textContent = `${position + 1} / ${previewItems.length}`;
+  imageDownloadStatus.hidden = true;
+  updateMediaPreview();
+}
+
+function openMediaPreview(indexes, position = 0, alt) {
+  pauseGallery?.();
+  previewItems = indexes;
+  previewAlt = alt;
+  galleryNavigation.hidden = indexes.length < 2;
+  selectPreview(position);
+  imageDialog.showModal();
+}
+
 function renderMedia(index, parent, stickerText = null) {
   const container = makeElement("div", stickerText === null ? "item" : "item comment-sticker-block");
   parent.append(container);
   const item = media[index];
+  if (item.kind === "gallery") {
+    mediaUpdates.push(renderGallery(item, container, (entry) => media[entry], openMediaPreview, (pause) => {
+      if (pauseGallery !== pause) pauseGallery?.();
+      pauseGallery = pause;
+    }));
+    return;
+  }
   if (item.kind === "post_reference") {
     const section = makeElement("section", "repost");
     const title = makeElement("h3");
@@ -270,22 +360,7 @@ function renderMedia(index, parent, stickerText = null) {
       preview = localText("previewFailed", "status");
       preview.hidden = Boolean(url) || item.kind === "file";
 
-      const job = currentJob;
-      const download = action("download", "download", async () => {
-        download.disabled = true;
-        imageDownloadStatus.hidden = true;
-        try {
-          await downloadMedia(job, index, current.name);
-        } catch {
-          if (imageDialog.open && imageDownloadAction.contains(download)) {
-            imageDownloadStatus.hidden = false;
-          } else {
-            notify("downloadFailed");
-          }
-        } finally {
-          download.disabled = false;
-        }
-      });
+      const download = mediaDownloadAction(index);
       if (url && item.kind === "image") {
         const expand = makeElement("button", "image-preview");
         expand.type = "button";
@@ -295,14 +370,7 @@ function renderMedia(index, parent, stickerText = null) {
         else if (item.alt) image.alt = item.alt;
         else image.dataset.label = "image";
         expand.append(image);
-        expand.addEventListener("click", () => {
-          imageDownloadStatus.hidden = true;
-          imageDownloadAction.replaceChildren(download);
-          expandedImage.src = url;
-          expandedImage.alt = image.alt;
-          translate(imageDownloadAction);
-          imageDialog.showModal();
-        });
+        expand.addEventListener("click", () => openMediaPreview([index], 0, fallback ? stickerText : undefined));
         image.addEventListener("error", () => {
           if (fallback) {
             fallback.hidden = false;
@@ -329,6 +397,7 @@ function renderMedia(index, parent, stickerText = null) {
         if (item.kind === "video") player.playsInline = true;
         player.preload = "metadata";
         player.src = url;
+        player.addEventListener("play", () => pauseGallery?.());
         player.addEventListener("error", () => { preview.hidden = false; });
         const controls = makeElement("div", item.kind === "video" ? "media-controls video-controls" : "media-controls");
         controls.append(player, download);
@@ -492,7 +561,8 @@ function renderResult(data, fallbackUrl = "") {
 
   panel.append(heading);
   const items = makeElement("div", "items");
-  if (Number.isInteger(data.cover) && !data.items.includes(data.cover)) {
+  if (Number.isInteger(data.cover) && !data.items.some((index) =>
+    index === data.cover || media[index]?.items?.includes(data.cover))) {
     renderMedia(data.cover, items);
   }
   for (const index of data.items) renderMedia(index, items);
@@ -621,10 +691,17 @@ function renderResult(data, fallbackUrl = "") {
   return panel;
 }
 
-function showResult() {
-  if (showingSearchCandidates) return;
+function resetResultView() {
+  pauseGallery?.();
+  pauseGallery = undefined;
+  if (imageDialog.open) imageDialog.close();
   clearPagination(resultContent);
   mediaUpdates.length = 0;
+}
+
+function showResult() {
+  if (showingSearchCandidates) return;
+  resetResultView();
   resultContent.replaceChildren(renderResult(resultData, inputText));
   translate(results);
 }
@@ -635,6 +712,7 @@ function mergeMedia(items) {
       media[index] = item;
     }
   }
+  if (imageDialog.open) updateMediaPreview();
 }
 
 function inferInputAction(text = input.value) {
@@ -676,13 +754,12 @@ async function parseInput(text, platform, candidateId) {
   inputText = text.trim();
   showingSearchCandidates = false;
   platformSearchResults.hidden = true;
-  clearPagination(resultContent);
+  resetResultView();
   resultContent.replaceChildren();
   window.scrollTo(0, 0);
   currentJob = undefined;
   resultData = undefined;
   media = [];
-  mediaUpdates.length = 0;
   updateStatus("parsing");
   try {
     const { id } = await startParse({ text: inputText, platform, candidateId });
@@ -725,12 +802,11 @@ async function searchInput() {
   clearPagination(platformSearchResults);
   platformSearchResults.classList.remove("text-results");
   platformSearchResults.hidden = false;
-  clearPagination(resultContent);
+  resetResultView();
   resultContent.replaceChildren();
   window.scrollTo(0, 0);
   resultData = undefined;
   currentJob = undefined;
-  mediaUpdates.length = 0;
   updateStatus(null);
   await loadSearchPage(search, 1);
 }
@@ -909,8 +985,8 @@ function appendSearchResults(items, start, textOnly) {
 }
 
 homeButton.addEventListener("click", () => {
-  clearPagination(resultContent);
   if (activeSearch) {
+    resetResultView();
     showingSearchCandidates = true;
     platformSearchResults.hidden = false;
     resultContent.replaceChildren();
@@ -919,12 +995,12 @@ homeButton.addEventListener("click", () => {
     homeButton.title = t("home");
     homeButton.setAttribute("aria-label", homeButton.title);
   } else if (!busy) {
+    resetResultView();
     showingSearchCandidates = false;
     platformSearchResults.hidden = true;
     resultContent.replaceChildren();
     resultData = undefined;
     currentJob = undefined;
-    mediaUpdates.length = 0;
     input.value = "";
     updateStatus(null);
   }
@@ -985,7 +1061,30 @@ for (const node of document.querySelectorAll("[data-icon]")) setIcon(node, node.
 for (const node of document.querySelectorAll("[data-close]")) {
   node.addEventListener("click", () => byId(node.dataset.close).close());
 }
-imageDialog.addEventListener("close", () => expandedImage.removeAttribute("src"));
+galleryPrevious.addEventListener("click", () => selectPreview(previewPosition - 1));
+galleryNext.addEventListener("click", () => selectPreview(previewPosition + 1));
+imageDialog.addEventListener("keydown", (event) => {
+  if (previewItems.length < 2 || event.target === expandedVideo) return;
+  if (event.key === "ArrowLeft" && !galleryPrevious.disabled) galleryPrevious.click();
+  else if (event.key === "ArrowRight" && !galleryNext.disabled) galleryNext.click();
+  else return;
+  event.preventDefault();
+});
+for (const element of [expandedImage, expandedVideo]) {
+  element.addEventListener("error", () => {
+    imagePreviewStatus.textContent = t("previewFailed");
+    imagePreviewStatus.hidden = false;
+  });
+}
+imageDialog.addEventListener("close", () => {
+  if (imageDialog.open) return;
+  previewItems = [];
+  expandedImage.removeAttribute("src");
+  expandedVideo.pause();
+  expandedVideo.removeAttribute("src");
+  expandedVideo.load();
+  imageDownloadAction.replaceChildren();
+});
 
 await bridge.ready();
 bridge.onContext((context) => {
