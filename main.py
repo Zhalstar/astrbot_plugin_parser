@@ -105,12 +105,29 @@ class ParserPlugin(Star):
         if not isinstance(raw, dict):
             logger.warning(f"Unexpected raw_message type: {type(raw)}")
             return False
+        # [本地修复] 兼容非数字 message_id
+        # 部分 OneBot 实现（NapCat / QQNT 长消息等）会上报字符串 message_id，
+        # 例如 'ETfgPLAgUIqdAABfPG_zIQhrMNyJAQ'。原先直接 int() 会抛 ValueError，
+        # 异常一路冒泡到 parse_message，导致整条链接根本不解析。
+        # 三个字段无法转整数时放弃仲裁并视为「本实例负责回复」，让解析照常进行。
+        try:
+            message_id = int(raw["message_id"])
+            msg_time = int(raw["time"])
+            self_id = int(raw["self_id"])
+        except (KeyError, TypeError, ValueError):
+            logger.info(
+                "[parser] 跳过 OneBot 仲裁（message_id/time/self_id 非数字）: "
+                f"message_id={raw.get('message_id')!r} time={raw.get('time')!r} "
+                f"self_id={raw.get('self_id')!r}"
+            )
+            return True
+
         return await self.arbiter.compete(
             bot=event.bot,
             ctx=ArbiterContext(
-                message_id=int(raw["message_id"]),
-                msg_time=int(raw["time"]),
-                self_id=int(raw["self_id"]),
+                message_id=message_id,
+                msg_time=msg_time,
+                self_id=self_id,
             ),
         )
 
