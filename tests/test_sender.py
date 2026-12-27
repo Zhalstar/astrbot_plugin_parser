@@ -943,6 +943,74 @@ def test_merge_threshold_applies_only_to_aiocqhttp(make_parser_config, monkeypat
     assert below_threshold == chains[:1]
 
 
+@pytest.mark.asyncio
+async def test_forward_rejection_retries_video_individually(
+    make_parser_config, monkeypatch
+):
+    """合并转发被协议端拒绝且含 Video 时，应逐条重发（视频改走普通消息路径）。"""
+    config = make_parser_config("bilibili")
+    config.send.forward_threshold = 2
+    sender = _make_sender(config)
+    chains: list = [[Plain("caption")], [Video(file="file:///tmp/video.mp4")]]
+    post = Post(Platform("test", "Test"), contents=[])
+
+    class AioEvent:
+        def __init__(self):
+            self.send = AsyncMock(
+                side_effect=[
+                    ActionFailed({"retcode": 1500, "message": "io error"}),
+                    None,
+                    None,
+                ]
+            )
+
+        def chain_result(self, items):
+            return items
+
+        def get_self_id(self):
+            return "bot"
+
+    monkeypatch.setattr(sender_module, "AiocqhttpMessageEvent", AioEvent)
+    event = AioEvent()
+
+    assert await sender._send_chains(cast(AstrMessageEvent, event), post, chains)
+
+    sent = [call.args[0] for call in event.send.await_args_list]
+    assert isinstance(sent[0][0], Nodes)
+    assert [chain for chain in sent[1:]] == chains
+
+
+@pytest.mark.asyncio
+async def test_forward_rejection_without_video_and_file_does_not_retry(
+    make_parser_config, monkeypatch
+):
+    """含 Video/File 之外内容的批次被拒后不重发（保持原有 1 次尝试）。"""
+    config = make_parser_config("bilibili")
+    config.send.forward_threshold = 2
+    sender = _make_sender(config)
+    chains: list = [[Plain("one")], [Plain("two")]]
+    post = Post(Platform("test", "Test"), contents=[])
+
+    class AioEvent:
+        def __init__(self):
+            self.send = AsyncMock(
+                side_effect=[ActionFailed({"retcode": 1500, "message": "io error"})]
+            )
+
+        def chain_result(self, items):
+            return items
+
+        def get_self_id(self):
+            return "bot"
+
+    monkeypatch.setattr(sender_module, "AiocqhttpMessageEvent", AioEvent)
+    event = AioEvent()
+
+    assert not await sender._send_chains(cast(AstrMessageEvent, event), post, chains)
+
+    assert event.send.await_count == 1
+
+
 def test_forward_batches_count_file_nodes_and_preserve_order(
     make_parser_config, monkeypatch
 ):

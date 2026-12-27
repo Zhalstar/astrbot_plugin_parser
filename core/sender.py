@@ -852,7 +852,12 @@ class MessageSender:
                 isinstance(error, ActionFailed)
                 and isinstance(batch := chain[0], Nodes)
                 and any(
-                    isinstance(segment, File)
+                    # Video 也必须逐条重发：Node.to_dict 对 Video 走同步 toDict，
+                    # 合并转发里带的是 AstrBot 本机的绝对路径；协议端不在同一台机器
+                    # （不同系统 / 不同路径 / 容器）时读不到，会 action failed。
+                    # 逐条发送改走普通消息路径的 Video.to_dict()，那里会用
+                    # callback_api_base 把文件注册成协议端可下载的 URL。
+                    isinstance(segment, File | Video)
                     for node in batch.nodes
                     for segment in node.content
                 )
