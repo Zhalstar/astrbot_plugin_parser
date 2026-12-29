@@ -525,3 +525,28 @@ def parse_cookie_header(raw: str) -> list[tuple[str, str]]:
         if separator and name and name.isascii() and name.isprintable() and value:
             pairs.append((name, value))
     return pairs
+
+
+def parse_cookie_config(raw: str) -> list[tuple[str, str]]:
+    """Read pairs from a Cookie header or Netscape cookie text.
+
+    Args:
+        raw: Configured Cookie header or exported Netscape cookie text.
+
+    Returns:
+        Parsed cookie pairs in source order.
+    """
+    lines = raw.strip().splitlines()
+    if not lines:
+        return []
+    netscape_pairs = []
+    for line in lines:
+        cookie = CookieJar._parse_netscape_cookie_line(line)
+        if cookie is not None:
+            netscape_pairs.append((cookie.name, cookie.value))
+    is_netscape = bool(netscape_pairs) or any(
+        line.strip().casefold() == "# netscape http cookie file" for line in lines
+    )
+    if is_netscape:
+        return netscape_pairs
+    return parse_cookie_header(raw)

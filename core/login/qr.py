@@ -14,7 +14,7 @@ from astrbot.api import logger
 from ..config import PluginConfig
 from ..models import LoginEvent, LoginStatus
 from ..models.login import LoginCredential
-from ..utils.cookie import is_safe_cookie_value, parse_cookie_header
+from ..utils.cookie import is_safe_cookie_value, parse_cookie_config
 from .base import (
     LoginPollState,
     PlatformBrowserCookieRequired,
@@ -99,7 +99,7 @@ class QRLogin:
             True for a verified account, False for missing or rejected
             credentials, or None when the result is inconclusive.
         """
-        cookies = dict(parse_cookie_header(raw))
+        cookies = dict(parse_cookie_config(raw))
         if any(
             not is_safe_cookie_value(cookies.get(name))
             for name in self._provider_type.required_cookies
@@ -115,7 +115,7 @@ class QRLogin:
                 user = await provider.get_current_user(header)
         except httpx.HTTPStatusError as exc:
             return False if exc.response.status_code == 401 else None
-        return True if user is not None else None
+        return user is not None
 
 
 def render_login_qr_png(value: str) -> bytes:

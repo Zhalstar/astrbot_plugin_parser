@@ -477,6 +477,7 @@ class KuaishouLoginProvider(QRLoginProvider):
             "Origin": self.SITE_HOME_URL.rstrip("/"),
             "Referer": self.SITE_HOME_URL,
         }
+        request_timeout = self.REQUEST_TIMEOUT if timeout is None else timeout
         request_url = self._signed_form_url(url, fields)
         try:
             async with self._client.stream(
@@ -485,12 +486,15 @@ class KuaishouLoginProvider(QRLoginProvider):
                 headers=headers,
                 content=urlencode(fields).encode("utf-8"),
                 follow_redirects=False,
-                timeout=timeout,
+                timeout=request_timeout,
             ) as response:
                 if response.status_code in self._REDIRECT_STATUS_CODES:
                     raise PlatformLoginError("快手登录服务返回了不安全的重定向。")
                 if response.status_code in {403, 429}:
                     raise self._verification_error()
+                if response.status_code == 401:
+                    # A rejected session is an invalid credential, not an outage.
+                    return {}
                 if response.status_code >= 400:
                     raise PlatformLoginError(
                         f"快手登录服务返回 HTTP {response.status_code}。"
@@ -538,6 +542,9 @@ class KuaishouLoginProvider(QRLoginProvider):
             ) as response:
                 if response.status_code in self._REDIRECT_STATUS_CODES:
                     raise PlatformLoginError("快手登录服务返回了不安全的重定向。")
+                if response.status_code == 401:
+                    # Keep credential rejection distinct from transport errors.
+                    return {}
                 if response.status_code >= 400:
                     raise PlatformLoginError(
                         f"快手登录服务返回 HTTP {response.status_code}。"

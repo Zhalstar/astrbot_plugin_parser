@@ -12,6 +12,7 @@ from data.plugins.astrbot_plugin_parser.core.login.base import (
     PlatformUser,
     PlatformVerificationRequired,
 )
+from data.plugins.astrbot_plugin_parser.core.login.qr import QRLogin
 from data.plugins.astrbot_plugin_parser.core.parsers.kuaishou import (
     KuaiShouParser,
     sign as kuaishou_sign,
@@ -233,8 +234,8 @@ def test_kuaishou_login_signer_matches_protocol_vectors(monkeypatch):
 
 def test_parser_exposes_qr_login(make_parser):
     parser = make_parser(KuaiShouParser)
-    assert parser.login_flow is not None
-    assert parser.check_login is not None
+    assert parser.login_flow.__func__ is QRLogin.run
+    assert parser.check_login.__func__ is QRLogin.check
 
 
 @pytest.mark.asyncio
@@ -242,6 +243,55 @@ async def test_kuaishou_login_check_rejects_incomplete_cookie(make_parser):
     parser = make_parser(KuaiShouParser)
 
     assert await parser.check_login("kwfv1=configured") is False
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_login_check_accepts_netscape_cookies(
+    make_parser, monkeypatch
+):
+    seen = []
+
+    async def fake_get_current_user(self, cookie_header):
+        seen.append(cookie_header)
+        return PlatformUser(user_id="123", display_name="测试用户")
+
+    monkeypatch.setattr(
+        KuaishouLoginProvider, "get_current_user", fake_get_current_user
+    )
+    parser = make_parser(KuaiShouParser)
+    raw = "\n".join(
+        (
+            "# Netscape HTTP Cookie File",
+            f".kuaishou.com\tTRUE\t/\tFALSE\t0\t{SITE_ST}\tsite-st",
+            f".kuaishou.com\tTRUE\t/\tFALSE\t0\t{SITE_PH}\tsite-ph",
+            ".kuaishou.com\tTRUE\t/\tFALSE\t0\tpassToken\tpass-secret",
+            ".kuaishou.com\tTRUE\t/\tFALSE\t0\tkwfv1\tconfigured-kwfv1",
+        )
+    )
+
+    assert await parser.check_login(raw) is True
+    assert seen == [
+        f"{SITE_ST}=site-st; {SITE_PH}=site-ph; "
+        "passToken=pass-secret; kwfv1=configured-kwfv1"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_login_check_rejects_anonymous_response(
+    make_parser, monkeypatch
+):
+    async def fake_get_current_user(self, cookie_header):
+        return None
+
+    monkeypatch.setattr(
+        KuaishouLoginProvider, "get_current_user", fake_get_current_user
+    )
+    parser = make_parser(KuaiShouParser)
+    cookie = (
+        f"{SITE_ST}=site-st; {SITE_PH}=site-ph; passToken=pass-secret"
+    )
+
+    assert await parser.check_login(cookie) is False
 
 
 @pytest.mark.asyncio
@@ -485,6 +535,22 @@ async def test_kuaishou_get_current_user(make_parser_config):
     assert request.url == httpx.URL("https://www.kuaishou.com/graphql")
     assert request.headers["Cookie"] == f"{SITE_ST}=site-st; userId=123"
     assert "userInfoQuery" in request.content.decode()
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_get_current_user_returns_none_for_unauthorized(
+    make_parser_config,
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = KuaishouLoginProvider(
+            make_parser_config("kuaishou"), client=client
+        )
+        user = await provider.get_current_user(f"{SITE_ST}=invalid")
+
+    assert user is None
 
 
 @pytest.mark.asyncio
