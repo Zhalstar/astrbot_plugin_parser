@@ -1,6 +1,7 @@
 ## 未发布
 
 - GitHub 支持解析公开 Issue、Pull Request 和 Discussions 的图文正文与评论区。正文和评论图片按阅读顺序提取；Pull Request 额外采集审查结论、行内代码审查评论和楼中楼回复；Issue 与 Pull Request 评论支持继续翻页，Discussions 读取页面已加载评论。匿名 API 限流或不可用时，Issue 与 Pull Request 自动回退到公开页面解析。
+- Gitee 支持公开 Pull Request，以及公开 Issue 和 Pull Request 的图文正文和评论分页。Pull Request 同时显示普通评论、行内评论和审查通过人数。详情 API 限流时自动回退到公开网页。
 - QQ 空间支持从聊天和 WebUI 按 QQ 号查说说。可从带文字的输入中提取 QQ 号，使用 OneBot 登录态或配置的 Cookie 查询并直接加载选中的说说详情。
 - 修复从 QQ 空间搜索结果点选长文说说时正文被截断的问题。
 - Telegram 私密群组和频道链接改为默认关闭。原来使用这类链接的用户，升级后需要在 Telegram 配置里打开「允许解析私密群组和频道」。

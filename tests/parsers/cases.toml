@@ -491,12 +491,17 @@ desc = "GitHub 公开 Discussions 帖子。"
 url = "https://github.com/vercel/next.js/discussions/100787"
 
 [gitee.repository]
-desc = "OpenHarmony 文档公开仓库。"
-url = "https://gitee.com/openharmony/docs"
+desc = "Gitee的公开仓库。"
+url = "https://gitee.com/dromara/sa-token"
 
 [gitee.issue]
-desc = "OpenHarmony 文档公开 Issue。"
-url = "https://gitee.com/openharmony/docs/issues/ICK440"
+desc = "Gitee的公开 Issue。"
+url = "https://gitee.com/dromara/sa-token/issues/I9I9CY"
+live = true
+
+[gitee.pull]
+desc = "Gitee的公开 Pull Request。"
+url = "https://gitee.com/dromara/sa-token/pulls/340"
 live = true
 
 [gitlab.project]
