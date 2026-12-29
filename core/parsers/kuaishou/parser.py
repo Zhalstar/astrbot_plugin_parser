@@ -14,6 +14,7 @@ from msgspec import Struct, field
 from ...config import PluginConfig
 from ...constants import COMMON_HEADER, IOS_HEADER
 from ...downloaders import AiohttpDownloader
+from ...login.qr import QRLogin
 from ...models import (
     Author,
     Comment,
@@ -38,6 +39,7 @@ from ...utils.redirect import resolve_redirect
 from ...utils.url import is_trusted_https_url
 from ...utils.webpage import read_page_body
 from ..base import BaseParser, ParseException, handle
+from .login import KuaishouLoginProvider
 from .search import COVER_DOMAINS, SHARE_PHOTO_URL, search_works
 
 
@@ -63,6 +65,9 @@ class KuaiShouParser(BaseParser):
         self.ios_headers = {**IOS_HEADER, "Referer": "https://v.kuaishou.com/"}
         self.mycfg = config.parser.kuaishou
         self.cookiejar = CookieJar(config, self.mycfg, domain="kuaishou.com")
+        login = QRLogin(config, KuaishouLoginProvider)
+        self.login_flow = login.run
+        self.check_login = login.check
         self._comment_device_id = f"web_{uuid4().hex}"
         self.downloader = AiohttpDownloader(
             config, headers=self.ios_headers, proxy=self.proxy
