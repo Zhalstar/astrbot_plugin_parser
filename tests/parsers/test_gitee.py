@@ -182,6 +182,7 @@ async def test_gitee_pull_reads_normal_and_inline_comments(
         "title": "Fix a typo",
         "state": "open",
         "body": "> Updated description",
+        "comments": 0,
         "api_reviewers": [{"accept": True}, {"accept": False}],
     }
     http.get.side_effect = [
@@ -221,6 +222,56 @@ async def test_gitee_pull_reads_normal_and_inline_comments(
         http.get.call_args.args[0]
         == "https://gitee.com/api/v5/repos/team/repo/pulls/7/comments"
     )
+
+
+@pytest.mark.asyncio
+async def test_gitee_pull_falls_back_when_initial_comment_api_is_rate_limited(
+    make_parser, http, body_response, response, public_repo
+):
+    parser = make_parser(GiteeParser)
+    parser.cfg.collection.max_comments = 2
+    url = "https://gitee.com/team/repo/pulls/7"
+    http.get.side_effect = [
+        body_response(json.dumps(public_repo)),
+        body_response(
+            json.dumps(
+                {
+                    "id": 23,
+                    "number": 7,
+                    "base": {"repo": {"id": 42}},
+                    "html_url": url,
+                    "title": "Fix a typo",
+                    "body": "API description",
+                }
+            )
+        ),
+        response(status=429),
+        body_response(
+            json.dumps(
+                {
+                    "pr_id": 23,
+                    "count": 2,
+                    "list": [
+                        {
+                            "type": "pullrequest_note",
+                            "id": 31,
+                            "data": {"note": "One web comment"},
+                        }
+                    ],
+                }
+            )
+        ),
+    ]
+
+    post = await parser.parse(*parser.search_url(url))
+
+    (body,) = post.contents
+    assert isinstance(body, MarkdownContent) and body.text == "API description"
+    assert post.comment_count == 2
+    assert post.comment_thread.state == "preview_only"
+    assert post.comment_thread.next_position is None
+    (comment,) = post.comments
+    assert comment.text.strip() == "One web comment"
 
 
 @pytest.mark.asyncio

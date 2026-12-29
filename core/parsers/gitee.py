@@ -436,22 +436,9 @@ class GiteeParser(BaseParser):
                     url, item_id, comment_count
                 )
             else:
-                with suppress(ClientError, TimeoutError, ParseException):
-                    comments, total = await self._web_pull_comments(url, item_id)
-                    if total is not None:
-                        comment_count = total
-                if comment_count == 0:
-                    thread = CommentThread(kind, url, state="end")
-                elif comments:
-                    loaded = sum(1 + len(comment.replies) for comment in comments)
-                    state = (
-                        "end"
-                        if comment_count is not None and loaded >= comment_count
-                        else "preview_only"
-                    )
-                    thread = CommentThread(kind, url, state=state)
-                else:
-                    thread = CommentThread(kind, url, state="retry_first")
+                comments, comment_count, thread = await self._web_pull_comments(
+                    url, item_id, comment_count
+                )
         return Post(
             platform=self.platform,
             source_id=str(item_id),
@@ -531,26 +518,27 @@ class GiteeParser(BaseParser):
         )
 
     async def _web_pull_comments(
-        self, url: str, item_id: int
-    ) -> tuple[tuple[Comment, ...], int | None]:
+        self, url: str, item_id: int, total: int | None
+    ) -> tuple[tuple[Comment, ...], int | None, CommentThread]:
         endpoint = f"{url}/conversations.json"
-        raw, final_url = await fetch_public_page(
-            self.session,
-            endpoint,
-            ("gitee.com",),
-            headers={"Accept": "application/json"},
-        )
+        retry = CommentThread("pull", url, state="retry_first")
         try:
+            raw, final_url = await fetch_public_page(
+                self.session,
+                endpoint,
+                ("gitee.com",),
+                headers={"Accept": "application/json"},
+            )
             payload = json.loads(raw)
-        except ValueError as exc:
-            raise ParseException("Gitee 网页未返回有效的 PR 评论") from exc
+        except (ClientError, TimeoutError, ParseException, ValueError):
+            return (), total, retry
         if (
             final_url != endpoint
             or not isinstance(payload, dict)
             or parse_count(payload.get("pr_id")) != item_id
             or not isinstance(entries := payload.get("list"), list)
         ):
-            raise ParseException("Gitee 网页未返回有效的 PR 评论")
+            return (), total, retry
 
         rows = []
         pending = [(entry, None, {}) for entry in reversed(entries)]
@@ -595,9 +583,17 @@ class GiteeParser(BaseParser):
                         pending.extend(
                             (reply, note_id, {}) for reply in reversed(descendants)
                         )
-        return self._comments_from_rows(rows, url, is_pull=True), parse_count(
-            payload.get("count")
-        )
+        comments = self._comments_from_rows(rows, url, is_pull=True)
+        if (web_total := parse_count(payload.get("count"))) is not None:
+            total = web_total
+        loaded = sum(1 + len(comment.replies) for comment in comments)
+        if total is not None and loaded >= total:
+            thread = CommentThread("pull", url, state="end")
+        elif comments:
+            thread = CommentThread("pull", url, state="preview_only")
+        else:
+            thread = retry
+        return comments, total, thread
 
     async def _parse_item(
         self, repo: str, repo_id: int, kind: str, number: str | int
@@ -631,7 +627,7 @@ class GiteeParser(BaseParser):
         ):
             raise ContentUnavailableError(f"Gitee {label} 不存在或无法公开访问")
 
-        comment_count = parse_count(payload.get("comments"))
+        comment_count = parse_count(payload.get("comments")) if is_issue else None
         if self.cfg.collection.max_comments <= 0:
             comments, thread = [], None
         elif comment_count == 0:
@@ -641,14 +637,18 @@ class GiteeParser(BaseParser):
             if comment_count is None:
                 comment_count = total
             if (
-                is_issue
-                and thread is not None
+                thread is not None
                 and thread.state == "retry_first"
                 and (item_id := parse_count(payload.get("id")))
             ):
-                web_comments, thread = await self._web_issue_comments(
-                    url, item_id, comment_count
-                )
+                if is_issue:
+                    web_comments, thread = await self._web_issue_comments(
+                        url, item_id, comment_count
+                    )
+                else:
+                    web_comments, comment_count, thread = await self._web_pull_comments(
+                        url, item_id, comment_count
+                    )
                 comments = list(web_comments)
 
         contents = self._body_contents(payload, url, markdown=True)
