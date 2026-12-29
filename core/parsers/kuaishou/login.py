@@ -15,6 +15,7 @@ from ...config import PluginConfig
 from ...login.base import (
     LoginPollResult,
     LoginPollState,
+    PlatformCredentialsRejected,
     PlatformLoginError,
     PlatformUser,
     PlatformVerificationRequired,
@@ -25,7 +26,7 @@ from ...login.base import (
 from ...utils.cookie import (
     cookie_header_from_jar,
     is_safe_cookie_value,
-    parse_cookie_header,
+    parse_cookie_config,
 )
 from ...utils.url import host_matches, is_trusted_https_url
 from .sign import KuaishouLoginSigner
@@ -140,7 +141,7 @@ class KuaishouLoginProvider(QRLoginProvider):
             headers={"User-Agent": self.USER_AGENT},
         )
         self._configured_cookies = dict(
-            parse_cookie_header(config.get_cookies(self.name))
+            parse_cookie_config(config.get_cookies(self.name))
         )
         self._active_token = ""
         self._active_signature = ""
@@ -289,6 +290,10 @@ class KuaishouLoginProvider(QRLoginProvider):
 
         Returns:
             The current account when the session is valid, otherwise ``None``.
+
+        Raises:
+            PlatformCredentialsRejected: The platform explicitly rejected the
+                credentials or returned an anonymous account.
         """
         body = json.dumps(
             {
@@ -311,10 +316,17 @@ class KuaishouLoginProvider(QRLoginProvider):
             },
             timeout=self.REQUEST_TIMEOUT,
         )
+        if payload.get("errors"):
+            # GraphQL service errors do not prove that the credentials are bad.
+            return None
         data = payload.get("data")
         if not isinstance(data, dict):
             return None
+        if "userInfo" not in data:
+            return None
         user = data.get("userInfo")
+        if user is None:
+            raise PlatformCredentialsRejected("快手登录凭据无效。")
         if not isinstance(user, dict):
             return None
         user_id = str(
@@ -322,7 +334,7 @@ class KuaishouLoginProvider(QRLoginProvider):
         ).strip()
         display_name = str(user.get("name") or "").strip()
         if not user_id and not display_name:
-            return None
+            raise PlatformCredentialsRejected("快手登录凭据无效。")
         return PlatformUser(user_id=user_id, display_name=display_name)
 
     async def _complete_login(self, qr_token: str) -> str:
@@ -543,8 +555,8 @@ class KuaishouLoginProvider(QRLoginProvider):
                 if response.status_code in self._REDIRECT_STATUS_CODES:
                     raise PlatformLoginError("快手登录服务返回了不安全的重定向。")
                 if response.status_code == 401:
-                    # Keep credential rejection distinct from transport errors.
-                    return {}
+                    # Kuaishou explicitly rejected the credentials.
+                    raise PlatformCredentialsRejected("快手登录凭据无效。")
                 if response.status_code >= 400:
                     raise PlatformLoginError(
                         f"快手登录服务返回 HTTP {response.status_code}。"

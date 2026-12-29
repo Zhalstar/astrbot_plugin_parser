@@ -12,6 +12,13 @@ from data.plugins.astrbot_plugin_parser.core.login.base import (
     PlatformUser,
     PlatformVerificationRequired,
 )
+from data.plugins.astrbot_plugin_parser.core.login.base import (
+    LoginPollState,
+    PlatformCredentialsRejected,
+    PlatformLoginError,
+    PlatformUser,
+    PlatformVerificationRequired,
+)
 from data.plugins.astrbot_plugin_parser.core.login.qr import QRLogin
 from data.plugins.astrbot_plugin_parser.core.parsers.kuaishou import (
     KuaiShouParser,
@@ -280,6 +287,66 @@ async def test_kuaishou_login_check_accepts_netscape_cookies(
 async def test_kuaishou_login_check_rejects_anonymous_response(
     make_parser, monkeypatch
 ):
+    async def fake_post_json(self, *args, **kwargs):
+        return {
+            "data": {
+                "userInfo": {
+                    "id": None,
+                    "name": None,
+                    "eid": None,
+                    "userId": None,
+                }
+            }
+        }
+
+    monkeypatch.setattr(KuaishouLoginProvider, "_post_json", fake_post_json)
+    parser = make_parser(KuaiShouParser)
+    cookie = (
+        f"{SITE_ST}=site-st; {SITE_PH}=site-ph; passToken=pass-secret"
+    )
+
+    assert await parser.check_login(cookie) is False
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_login_check_rejects_unauthorized(
+    make_parser, monkeypatch
+):
+    async def fake_post_json(self, *args, **kwargs):
+        raise PlatformCredentialsRejected("rejected")
+
+    monkeypatch.setattr(KuaishouLoginProvider, "_post_json", fake_post_json)
+    parser = make_parser(KuaiShouParser)
+    cookie = (
+        f"{SITE_ST}=site-st; {SITE_PH}=site-ph; passToken=pass-secret"
+    )
+
+    assert await parser.check_login(cookie) is False
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_login_check_returns_none_for_graphql_error(
+    make_parser, monkeypatch
+):
+    async def fake_post_json(self, *args, **kwargs):
+        return {
+            "errors": [{"message": "Internal server error"}],
+            "data": None,
+        }
+
+    monkeypatch.setattr(KuaishouLoginProvider, "_post_json", fake_post_json)
+    parser = make_parser(KuaiShouParser)
+    cookie = (
+        f"{SITE_ST}=site-st; {SITE_PH}=site-ph; passToken=pass-secret"
+    )
+
+    assert await parser.check_login(cookie) is None
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_login_check_returns_none_for_inconclusive_result(
+    make_parser, monkeypatch
+):
     async def fake_get_current_user(self, cookie_header):
         return None
 
@@ -291,7 +358,7 @@ async def test_kuaishou_login_check_rejects_anonymous_response(
         f"{SITE_ST}=site-st; {SITE_PH}=site-ph; passToken=pass-secret"
     )
 
-    assert await parser.check_login(cookie) is False
+    assert await parser.check_login(cookie) is None
 
 
 @pytest.mark.asyncio
@@ -320,7 +387,12 @@ async def test_kuaishou_qr_login_completes_callback_sts_and_cookie_exchange(
         provider = KuaishouLoginProvider(
             make_parser_config(
                 "kuaishou",
-                cookies="kwfv1=configured-kwfv1; passToken=old-secret",
+                cookies="\n".join(
+                    (
+                        "# Netscape HTTP Cookie File",
+                        ".kuaishou.com\tTRUE\t/\tFALSE\t0\tkwfv1\tconfigured-kwfv1",
+                    )
+                ),
             ),
             client=client,
         )
@@ -538,7 +610,7 @@ async def test_kuaishou_get_current_user(make_parser_config):
 
 
 @pytest.mark.asyncio
-async def test_kuaishou_get_current_user_returns_none_for_unauthorized(
+async def test_kuaishou_get_current_user_rejects_unauthorized(
     make_parser_config,
 ):
     def handler(request: httpx.Request) -> httpx.Response:
@@ -548,13 +620,40 @@ async def test_kuaishou_get_current_user_returns_none_for_unauthorized(
         provider = KuaishouLoginProvider(
             make_parser_config("kuaishou"), client=client
         )
-        user = await provider.get_current_user(f"{SITE_ST}=invalid")
-
-    assert user is None
+        with pytest.raises(PlatformCredentialsRejected):
+            await provider.get_current_user(f"{SITE_ST}=invalid")
 
 
 @pytest.mark.asyncio
-async def test_kuaishou_get_current_user_returns_none_for_anonymous(
+@pytest.mark.parametrize(
+    "user_info",
+    [
+        None,
+        {},
+        {"id": None, "name": None, "eid": None, "userId": None},
+        {"id": "", "name": "", "eid": "", "userId": ""},
+    ],
+)
+async def test_kuaishou_get_current_user_rejects_anonymous(
+    make_parser_config, user_info
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=request,
+            json={"data": {"userInfo": user_info}},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = KuaishouLoginProvider(
+            make_parser_config("kuaishou"), client=client
+        )
+        with pytest.raises(PlatformCredentialsRejected):
+            await provider.get_current_user(f"{SITE_ST}=invalid")
+
+
+@pytest.mark.asyncio
+async def test_kuaishou_get_current_user_returns_none_for_graphql_error(
     make_parser_config,
 ):
     def handler(request: httpx.Request) -> httpx.Response:
@@ -562,14 +661,8 @@ async def test_kuaishou_get_current_user_returns_none_for_anonymous(
             200,
             request=request,
             json={
-                "data": {
-                    "userInfo": {
-                        "id": None,
-                        "name": None,
-                        "eid": None,
-                        "userId": None,
-                    }
-                }
+                "errors": [{"message": "Internal server error"}],
+                "data": None,
             },
         )
 
@@ -577,6 +670,6 @@ async def test_kuaishou_get_current_user_returns_none_for_anonymous(
         provider = KuaishouLoginProvider(
             make_parser_config("kuaishou"), client=client
         )
-        user = await provider.get_current_user(f"{SITE_ST}=invalid")
+        user = await provider.get_current_user(f"{SITE_ST}=valid")
 
     assert user is None

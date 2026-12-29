@@ -18,6 +18,7 @@ from ..utils.cookie import is_safe_cookie_value, parse_cookie_config
 from .base import (
     LoginPollState,
     PlatformBrowserCookieRequired,
+    PlatformCredentialsRejected,
     PlatformLoginError,
     PlatformVerificationRequired,
     QRLoginProvider,
@@ -113,9 +114,11 @@ class QRLogin:
         try:
             async with aclosing(self._provider_type(self._config)) as provider:
                 user = await provider.get_current_user(header)
+        except PlatformCredentialsRejected:
+            return False
         except httpx.HTTPStatusError as exc:
             return False if exc.response.status_code == 401 else None
-        return user is not None
+        return True if user is not None else None
 
 
 def render_login_qr_png(value: str) -> bytes:

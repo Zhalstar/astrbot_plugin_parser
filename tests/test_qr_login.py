@@ -75,3 +75,24 @@ async def test_qr_login_converts_images_and_closes_provider(
     assert config.get_cookies("zhihu") == (
         "z_c0=new" if outcome == "success" else "z_c0=previous"
     )
+
+
+@pytest.mark.asyncio
+async def test_qr_login_check_preserves_inconclusive_result(make_parser_config):
+    class TestProvider(QRLoginProvider):
+        name = "zhihu"
+        display_name = "Zhihu"
+
+        async def create_qr_challenge(self):
+            raise AssertionError("Unexpected QR challenge")
+
+        async def poll_qr_status(self, session_key):
+            raise AssertionError("Unexpected QR poll")
+
+        async def get_current_user(self, cookie_header):
+            return None
+
+    config = make_parser_config("zhihu", cookies="z_c0=configured")
+    flow = QRLogin(config, TestProvider)
+
+    assert await flow.check("z_c0=configured") is None

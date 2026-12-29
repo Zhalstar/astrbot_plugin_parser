@@ -21,6 +21,10 @@ class PlatformBrowserCookieRequired(PlatformLoginError):
     """Indicate that the platform requires an identifier from its browser session."""
 
 
+class PlatformCredentialsRejected(PlatformLoginError):
+    """Indicate that the platform explicitly rejected the supplied credentials."""
+
+
 class LoginPollState(StrEnum):
     """Represent the result of one platform poll."""
 
