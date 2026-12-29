@@ -34,7 +34,7 @@ WebUI 按抖音返回的游标续载一级评论。聊天和 WebUI 显示「作�
 
 ## 快手
 
-视频、图文和实况照片。覆盖移动分享域名、Gifshow 链接及实况照片图集，图集保留原始顺序和平台提供的可用配乐来源。搜索需要快手网页版 Cookie，可通过网页扫码登录或手工填写 Cookie。扫码登录先申请二维码，扫码后在手机端确认，再回调换取 `kuaishou.server.webday7` 网页会话并刷新站点票据；登录态通过 GraphQL `userInfoQuery` 校验。二维码约 60 秒有效，触发平台人机或设备验证时当前流程无法继续，可稍后重试或手工填写 Cookie。评论和楼中楼的表情通过免登录表情目录解析，找不到贴纸或图片加载失败时显示原标记。
+视频、图文和实况照片。覆盖移动分享域名、Gifshow 链接及实况照片图集，图集保留原始顺序和平台提供的可用配乐来源。搜索需要快手网页版 Cookie，可通过网页扫码登录或手工填写 Cookie。扫码登录先申请二维码，扫码后在手机端确认，再回调换取 `kuaishou.server.webday7` 网页会话并刷新站点票据；取码、轮询和回调请求均按网页版协议生成 `__NS_hxfalcon` 签名（表单内容参与签名）。登录态通过 GraphQL `userInfoQuery` 校验。二维码约 60 秒有效，触发平台人机或设备验证时当前流程无法继续，可稍后重试或手工填写 Cookie。评论和楼中楼的表情通过免登录表情目录解析，找不到贴纸或图片加载失败时显示原标记。
 
 实现见 [kuaishou/](core/parsers/kuaishou/)。测试见 [解析](tests/parsers/kuaishou/test_parser.py)、[搜索](tests/parsers/kuaishou/test_search.py)、[扫码登录](tests/parsers/kuaishou/test_login.py)。
 

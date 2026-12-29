@@ -98,6 +98,43 @@ def _request_digest(message: bytes) -> bytes:
     return bytes(byte ^ mask for byte, mask in zip(digest, _DIGEST_MASK, strict=True))
 
 
+def _device_prefix(count: int) -> bytes:
+    device = (
+        bytes.fromhex("2d3d0002")
+        + pack("<HIHIHH", 68, 24, 112, count, 370, len(_STACK_TAG))
+        + _STACK_TAG
+        + pack("<HI", 115, count)
+    )
+    masked = bytes(
+        byte ^ mask for byte, mask in zip(device, _DEVICE_MASK, strict=True)
+    )
+    return b"HUDR_" + urlsafe_b64encode(masked).replace(b"=", b".")
+
+
+def _encode_signature(
+    prefix: bytes,
+    count: int,
+    started_at: int,
+    digest: bytes,
+) -> str:
+    now = time_ns() // 1_000_000
+    environment = bytes.fromhex("9b563eda7b563e")
+    envelope = (
+        bytes.fromhex("4b54cca9ab")
+        + started_at.to_bytes(6, "little")
+        + randbits(48).to_bytes(6, "little")
+        + bytes.fromhex("0100000001")
+        + (count ^ 3131873467).to_bytes(4, "little")
+        + digest
+        + (now ^ 3360347992).to_bytes(6, "little")
+        + environment
+        + bytes([_checksum(environment)])
+    )
+    checksum = _checksum(envelope)
+    encoded = bytes(byte ^ checksum for byte in envelope) + bytes([checksum])
+    return f"{prefix.decode('ascii')}$HE_{encoded.hex()}"
+
+
 class KuaishouSearchSigner:
     """Maintain the request counter for one Kuaishou search session."""
 
@@ -119,33 +156,45 @@ class KuaishouSearchSigner:
         """
         count = self._count
         self._count += 1
-        device = (
-            bytes.fromhex("2d3d0002")
-            + pack("<HIHIHH", 68, 24, 112, count, 370, len(_STACK_TAG))
-            + _STACK_TAG
-            + pack("<HI", 115, count)
-        )
-        masked = bytes(
-            byte ^ mask for byte, mask in zip(device, _DEVICE_MASK, strict=True)
-        )
-        prefix = b"HUDR_" + urlsafe_b64encode(masked).replace(b"=", b".")
+        prefix = _device_prefix(count)
         digest = _request_digest(
             f"{self.PATH}caver={self.VERSION}".encode() + body + prefix
         )
+        return _encode_signature(prefix, count, self._started_at, digest)
 
-        now = time_ns() // 1_000_000
-        environment = bytes.fromhex("9b563eda7b563e")
-        envelope = (
-            bytes.fromhex("4b54cca9ab")
-            + self._started_at.to_bytes(6, "little")
-            + randbits(48).to_bytes(6, "little")
-            + bytes.fromhex("0100000001")
-            + (count ^ 3131873467).to_bytes(4, "little")
-            + digest
-            + (now ^ 3360347992).to_bytes(6, "little")
-            + environment
-            + bytes([_checksum(environment)])
-        )
-        checksum = _checksum(envelope)
-        encoded = bytes(byte ^ checksum for byte in envelope) + bytes([checksum])
-        return f"{prefix.decode('ascii')}$HE_{encoded.hex()}"
+
+class KuaishouLoginSigner:
+    """Maintain the request counter for one Kuaishou login session."""
+
+    VERSION = "2"
+
+    def __init__(self) -> None:
+        self._started_at = time_ns() // 1_000_000
+        self._count = 100
+
+    def sign(
+        self,
+        path: str,
+        fields: tuple[tuple[str, str], ...],
+    ) -> str:
+        """Sign one form-encoded request from the website login flow.
+
+        Args:
+            path: Endpoint path included in the signed request.
+            fields: Form fields in the exact order sent on the wire.
+
+        Returns:
+            The value of the request's ``__NS_hxfalcon`` parameter.
+        """
+        count = self._count
+        self._count += 1
+        prefix = _device_prefix(count)
+        merged = {"caver": self.VERSION}
+        for name, value in fields:
+            merged[name] = value
+        items = sorted(f"{name}={value}" for name, value in merged.items())
+        # The login engine always includes an empty requestBody object, while
+        # the form fields are merged with the query parameters before sorting.
+        serialized = path + "".join(items) + "{}"
+        digest = _request_digest(serialized.encode("utf-8") + prefix)
+        return _encode_signature(prefix, count, self._started_at, digest)

@@ -12,9 +12,13 @@ from data.plugins.astrbot_plugin_parser.core.login.base import (
     PlatformUser,
     PlatformVerificationRequired,
 )
-from data.plugins.astrbot_plugin_parser.core.parsers.kuaishou import KuaiShouParser
+from data.plugins.astrbot_plugin_parser.core.parsers.kuaishou import (
+    KuaiShouParser,
+    sign as kuaishou_sign,
+)
 from data.plugins.astrbot_plugin_parser.core.parsers.kuaishou.login import (
     KuaishouLoginProvider,
+    KuaishouLoginSigner,
 )
 
 PNG_BYTES = base64.b64decode(
@@ -25,10 +29,17 @@ SITE_ST = "kuaishou.server.webday7_st"
 SITE_PH = "kuaishou.server.webday7_ph"
 
 
+def _assert_signed_form_url(request: httpx.Request) -> None:
+    assert set(request.url.params.keys()) == {"__NS_hxfalcon", "caver"}
+    assert request.url.params["caver"] == "2"
+    signature = request.url.params["__NS_hxfalcon"]
+    assert signature.startswith("HUDR_")
+    assert "$HE_" in signature
+
+
 def _start_response(request: httpx.Request) -> httpx.Response:
-    assert request.url == httpx.URL(
-        "https://id.kuaishou.com/rest/c/infra/ks/qr/start"
-    )
+    assert request.url.path == "/rest/c/infra/ks/qr/start"
+    _assert_signed_form_url(request)
     assert request.content == (
         b"sid=kuaishou.server.webday7&channelType=UNKNOWN&isWebSig4=true"
     )
@@ -49,12 +60,14 @@ def _success_handler(request: httpx.Request) -> httpx.Response:
     if request.url.path == "/rest/c/infra/ks/qr/start":
         return _start_response(request)
     if request.url.path == "/rest/c/infra/ks/qr/scanResult":
+        _assert_signed_form_url(request)
         assert request.content == (
             b"qrLoginToken=one-time-token&qrLoginSignature=one-time-signature"
             b"&channelType=UNKNOWN&isWebSig4=true"
         )
         return httpx.Response(200, request=request, json={"result": 1})
     if request.url.path == "/rest/c/infra/ks/qr/acceptResult":
+        _assert_signed_form_url(request)
         assert request.content == (
             b"qrLoginToken=one-time-token&qrLoginSignature=one-time-signature"
             b"&sid=kuaishou.server.webday7&channelType=UNKNOWN&isWebSig4=true"
@@ -63,6 +76,7 @@ def _success_handler(request: httpx.Request) -> httpx.Response:
             200, request=request, json={"result": 1, "qrToken": "confirmed-token"}
         )
     if request.url.path == "/pass/kuaishou/login/qr/callback":
+        _assert_signed_form_url(request)
         assert request.content == (
             b"qrToken=confirmed-token&sid=kuaishou.server.webday7"
             b"&channelType=UNKNOWN&isWebSig4=true"
@@ -146,6 +160,75 @@ def _success_handler(request: httpx.Request) -> httpx.Response:
             content=b"<html></html>",
         )
     raise AssertionError(f"unexpected request: {request.method} {request.url}")
+
+
+def test_kuaishou_login_signer_matches_protocol_vectors(monkeypatch):
+    fixed_now_ms = 1767000000123
+    monkeypatch.setattr(
+        kuaishou_sign, "time_ns", lambda: fixed_now_ms * 1_000_000
+    )
+    monkeypatch.setattr(kuaishou_sign, "randbits", lambda bits: 123456789)
+    signer = KuaishouLoginSigner()
+    cases = (
+        (
+            "/rest/c/infra/ks/qr/start",
+            (
+                ("sid", "kuaishou.server.webday7"),
+                ("channelType", "UNKNOWN"),
+                ("isWebSig4", "true"),
+            ),
+            "HUDR_sFnX-DtsGUFXsbDPT3TMP-sk0is6A6ZH7E4jlryNsQCuNZZRdSj1s8iIQL_"
+            "CzYl1qEaCKXZ1Qul4A0B9srS50qlqmo1ekhckPk6DAhrslMP3hB67Z7lgc3p-"
+            "2cIjWWAFDvwSRQLu6-_7QxYIzhKdDXvJ7k1ZiNdT-bUlhQif$HE_"
+            "859a026765b588a6a755cfdb0395c9cececfcecececf11566274d81cb87fed5fe"
+            "c6f55cf5598f014b598f026ce",
+        ),
+        (
+            "/rest/c/infra/ks/qr/scanResult",
+            (
+                ("qrLoginToken", "tok_123-abc"),
+                ("qrLoginSignature", "sig+/=abc"),
+                ("channelType", "UNKNOWN"),
+                ("isWebSig4", "true"),
+            ),
+            "HUDR_sFnX-DtsGUFXsbDPTnTMP-sk0is6A6ZH7E4jlryNsQCuNZZRdSj1s8iIQL_"
+            "CzYl1qEaCKXZ1Qul4A0B9srS50qlqmo1ekhckPk6DAhrslMP3hB67Z7lgc3p-"
+            "2cIjWWAFDvwSRQLu6-_7QxYIzhKdDXvJ7k1ZiNdT-bUkhQif$HE_"
+            "223da5c0c2122f0100f2687ca4326e69696869696968b7f1c5d37ae04adf4af"
+            "84bc8f268f23f57b3123f578169",
+        ),
+        (
+            "/rest/c/infra/ks/qr/acceptResult",
+            (
+                ("qrLoginToken", "tok_123-abc"),
+                ("qrLoginSignature", "sig+/=abc"),
+                ("sid", "kuaishou.server.webday7"),
+                ("channelType", "UNKNOWN"),
+                ("isWebSig4", "true"),
+            ),
+            "HUDR_sFnX-DtsGUFXsbDPTXTMP-sk0is6A6ZH7E4jlryNsQCuNZZRdSj1s8iIQL_"
+            "CzYl1qEaCKXZ1Qul4A0B9srS50qlqmo1ekhckPk6DAhrslMP3hB67Z7lgc3p-"
+            "2cIjWWAFDvwSRQLu6-_7QxYIzhKdDXvJ7k1ZiNdT-bUnhQif$HE_"
+            "98871f7a78a895bbba48d2c61e88d4d3d3d2d3d3d3d20e4b7f69c700a160f042"
+            "f17248d24885ed09a885ed3bd3",
+        ),
+        (
+            "/pass/kuaishou/login/qr/callback",
+            (
+                ("qrToken", "qrtoken.abc-DEF_1"),
+                ("sid", "kuaishou.server.webday7"),
+                ("channelType", "UNKNOWN"),
+                ("isWebSig4", "true"),
+            ),
+            "HUDR_sFnX-DtsGUFXsbDPTHTMP-sk0is6A6ZH7E4jlryNsQCuNZZRdSj1s8iIQL_"
+            "CzYl1qEaCKXZ1Qul4A0B9srS50qlqmo1ekhckPk6DAhrslMP3hB67Z7lgc3p-"
+            "2cIjWWAFDvwSRQLu6-_7QxYIzhKdDXvJ7k1ZiNdT-bUmhQif$HE_"
+            "d0cf573230e0ddf3f2009a8e56c09c9b9b9a9b9b9b9a470337218d46eb79b80ab"
+            "93a009a00cda541e0cda5739b",
+        ),
+    )
+    for path, fields, expected in cases:
+        assert signer.sign(path, fields) == expected
 
 
 def test_parser_exposes_qr_login(make_parser):

@@ -28,6 +28,7 @@ from ...utils.cookie import (
     parse_cookie_header,
 )
 from ...utils.url import host_matches, is_trusted_https_url
+from .sign import KuaishouLoginSigner
 
 
 class KuaishouLoginProvider(QRLoginProvider):
@@ -47,6 +48,14 @@ class KuaishouLoginProvider(QRLoginProvider):
     QR_SCAN_URL = "https://id.kuaishou.com/rest/c/infra/ks/qr/scanResult"
     QR_ACCEPT_URL = "https://id.kuaishou.com/rest/c/infra/ks/qr/acceptResult"
     QR_CALLBACK_URL = "https://id.kuaishou.com/pass/kuaishou/login/qr/callback"
+    SIGNED_FORM_PATHS = frozenset(
+        {
+            "/rest/c/infra/ks/qr/start",
+            "/rest/c/infra/ks/qr/scanResult",
+            "/rest/c/infra/ks/qr/acceptResult",
+            "/pass/kuaishou/login/qr/callback",
+        }
+    )
     PASS_TOKEN_URL = "https://id.kuaishou.com/pass/kuaishou/login/passToken"
     SITE_STS_URL = "https://www.kuaishou.com/rest/infra/sts"
     PASSPORT_RESULT_URL = (
@@ -137,6 +146,7 @@ class KuaishouLoginProvider(QRLoginProvider):
         self._active_signature = ""
         self._stage = "scan"
         self._expires_at = 0.0
+        self._signer = KuaishouLoginSigner()
 
     async def create_qr_challenge(self) -> QRLoginChallenge:
         """Create a platform QR challenge.
@@ -467,10 +477,11 @@ class KuaishouLoginProvider(QRLoginProvider):
             "Origin": self.SITE_HOME_URL.rstrip("/"),
             "Referer": self.SITE_HOME_URL,
         }
+        request_url = self._signed_form_url(url, fields)
         try:
             async with self._client.stream(
                 "POST",
-                url,
+                request_url,
                 headers=headers,
                 content=urlencode(fields).encode("utf-8"),
                 follow_redirects=False,
@@ -550,6 +561,21 @@ class KuaishouLoginProvider(QRLoginProvider):
         if not isinstance(payload, dict):
             raise PlatformLoginError("快手登录服务返回了无效响应。")
         return payload
+
+    def _signed_form_url(
+        self,
+        url: str,
+        fields: tuple[tuple[str, str], ...],
+    ) -> str:
+        path = urlsplit(url).path
+        if path not in self.SIGNED_FORM_PATHS:
+            return url
+        signature = self._signer.sign(path, fields)
+        separator = "&" if "?" in url else "?"
+        return (
+            f"{url}{separator}__NS_hxfalcon={signature}"
+            f"&caver={self._signer.VERSION}"
+        )
 
     def _ensure_success(self, payload: dict, *, action: str) -> None:
         result = self._result_code(payload)
