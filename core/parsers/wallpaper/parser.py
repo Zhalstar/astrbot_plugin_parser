@@ -252,7 +252,7 @@ def _build_summary(
 class WallpaperParser(BaseParser):
     """Search, preview, and optionally download Wallpaper Engine Workshop items."""
 
-    platform: ClassVar[Platform] = Platform("wallpaper", "Wallpaper Engine")
+    platform: ClassVar[Platform] = Platform("wallpaper", "Wallpaper")
     APP_ID = WALLPAPER_ENGINE_APP_ID
     COMMUNITY_HOST = "steamcommunity.com"
     API_HOST = "api.steampowered.com"

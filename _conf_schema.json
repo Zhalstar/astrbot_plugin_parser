@@ -1455,7 +1455,7 @@
                 }
             },
             "wallpaper": {
-                "name": "Wallpaper Engine",
+                "name": "Wallpaper",
                 "items": {
                     "enable": {
                         "description": "启用",
