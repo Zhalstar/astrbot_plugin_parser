@@ -16,6 +16,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     Post,
 )
 from data.plugins.astrbot_plugin_parser.core.parsers import GitLabParser
+from data.plugins.astrbot_plugin_parser.core.utils.markdown import render_markdown
 
 
 @pytest.mark.asyncio
@@ -73,6 +74,38 @@ def public_project():
         "visibility": "public",
         "web_url": "https://gitlab.com/namespace/subgroup/project",
     }
+
+
+@pytest.mark.asyncio
+async def test_gitlab_text_only_issue_links_resolve_on_gitlab(
+    make_parser, http, body_response, public_project
+):
+    parser = make_parser(GitLabParser)
+    url = f"{public_project['web_url']}/-/work_items/1"
+    http.get.side_effect = [
+        body_response(json.dumps(public_project)),
+        body_response(
+            json.dumps(
+                {
+                    "id": 91,
+                    "iid": 1,
+                    "project_id": 42,
+                    "confidential": False,
+                    "issue_type": "issue",
+                    "web_url": url,
+                    "title": "Issue",
+                    "description": "[Comment](#note_42) and [related issue](/other/project/-/issues/2)",
+                }
+            )
+        ),
+    ]
+
+    post = await parser.parse(*parser.search_url(url))
+    (body,) = post.contents
+    assert isinstance(body, MarkdownContent)
+    rendered = "".join(render_markdown(body.text))
+    assert f'href="{url}#note_42"' in rendered
+    assert 'href="https://gitlab.com/other/project/-/issues/2"' in rendered
 
 
 @pytest.mark.asyncio

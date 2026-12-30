@@ -325,7 +325,7 @@ Issue 和 Pull Request 的 API 评论支持在 WebUI 继续加载。第一页按
 
 通过免登录的 GitLab.com Projects API 搜索公开项目，结果按星标数降序排列。项目星标数进入收藏量字段，项目简介显示来源提供的 Fork 数。支持嵌套命名空间下的公开项目、Issue、Issue 类型的 Work Item 和 Merge Request，并排除机密条目。
 
-Issue 和 Merge Request 从匿名 REST API 获取原始标题、Markdown 正文、作者、时间、点赞和评论总数。正文及评论图片按原文顺序提取，支持 GitLab 项目下的相对上传链接。审批接口可用时，Merge Request 展示审批人数。
+Issue 和 Merge Request 从匿名 REST API 获取原始标题、Markdown 正文、作者、时间、点赞和评论总数。正文及评论图片按原文顺序提取，支持 GitLab 项目下的相对上传链接。正文中的原帖锚点和以 `/` 开头的站内路径会补全为 GitLab 链接。审批接口可用时，Merge Request 展示审批人数。
 
 评论通过 GitLab 网页的公开讨论接口获取，WebUI 可用平台提供的游标继续加载。保留讨论串回复、行内评论的文件路径和解决状态，并显示新行号或删除行的旧行号。评论接口不可用时仍展示正文。
 

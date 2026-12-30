@@ -416,7 +416,7 @@ class GitLabParser(BaseParser):
             html if isinstance(html, str) and html.strip() else _MARKDOWN.render(text),
             "html.parser",
         )
-        has_upload_link = False
+        rewrote_link = False
         for node in soup.select("a[href], img"):
             for attr in (
                 ("href",) if node.name == "a" else ("src", "data-src", "data-original")
@@ -426,8 +426,18 @@ class GitLabParser(BaseParser):
                     relative = value.removeprefix("./").removeprefix("/")
                     if fullmatch(r"uploads/[0-9a-f]{32}/.+", relative):
                         node[attr] = f"{_WEB_ROOT}/-/project/{project_id}/{relative}"
-                        has_upload_link = True
-        if markdown and text and not has_upload_link and not soup.find("img"):
+                        rewrote_link = True
+                    elif (
+                        markdown
+                        and attr == "href"
+                        and (
+                            value.startswith("#")
+                            or (value.startswith("/") and not value.startswith("//"))
+                        )
+                    ):
+                        node[attr] = urljoin(url, value)
+                        rewrote_link = True
+        if markdown and text and not rewrote_link and not soup.find("img"):
             return [MarkdownContent(text)]
         return article_contents(
             soup,
