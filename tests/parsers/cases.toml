@@ -505,17 +505,24 @@ url = "https://gitee.com/dromara/sa-token/pulls/340"
 live = true
 
 [gitlab.project]
-desc = "GitLab 的公共项目。"
-url = "https://gitlab.com/gitlab-org/gitlab"
+desc = "Inkscape 的公开项目。"
+url = "https://gitlab.com/inkscape/inkscape"
 
 [gitlab.issue]
-desc = "GitLab 公开 Issue，访问后会跳转到 Work Item。"
-url = "https://gitlab.com/gitlab-org/gitlab/-/issues/1"
+desc = "Inkscape 图片相对路径问题，含截图和讨论串。"
+url = "https://gitlab.com/inkscape/inkscape/-/issues/6483"
 live = true
+media = "img"
 
 [gitlab.work_item]
-desc = "GitLab 公开 Issue 的新版 Work Item 链接。"
-url = "https://gitlab.com/gitlab-org/gitlab/-/work_items/1"
+desc = "同一 Inkscape Issue 的新版 Work Item 链接。"
+url = "https://gitlab.com/inkscape/inkscape/-/work_items/6483"
+
+[gitlab.merge_request]
+desc = "Inkscape 剪贴板提示改进，含行内审查和回复。"
+url = "https://gitlab.com/inkscape/inkscape/-/merge_requests/8257"
+live = true
+media = "img"
 
 [lofter.photo]
 desc = "公开图片帖，含图集和文字配文。"

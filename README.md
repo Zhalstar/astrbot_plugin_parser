@@ -51,7 +51,7 @@ _✨ 万能解析 ✨_
 | LinuxDO | 🚫 | ✅* | ✅* | ❌ | 🚫 | 首帖和随主题返回的跟帖 |
 | GitHub | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue、PR 和 Discussions |
 | Gitee | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue 和 Pull Request |
-| GitLab | 🚫 | ❌ | ❌ | ✅ | — | 公开项目和 Issue 预览 |
+| GitLab | 🚫 | ✅ | ✅ | ✅ | — | GitLab.com 公开项目、Issue 和 Merge Request |
 | Tiktok | ✅ | ✅ | ❌ | ❌ | — | 海外抖音 |
 | Instagram | ✅* | ✅* | ❌ | ❌ | ❌ | Stories 需要 Cookie |
 | X | ✅ | ✅ | ✅ | ❌ | — | 通过 FxTwitter 解析，评论取首批 |
