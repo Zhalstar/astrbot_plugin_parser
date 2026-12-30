@@ -27,6 +27,8 @@ POLL_TIMEOUT_SECONDS = 60
 SCANNED_GRACE_SECONDS = 30
 ERESULT_OK = 1
 ERESULT_EXPIRED = 27
+RETRYABLE_ERESULTS = frozenset({10, 16, 20, 35, 84})  # Busy/Timeout/Unavailable/TryAnotherCM/RateLimit
+MAX_TRANSIENT_ERRORS = 3
 
 
 class _SteamAuthEResultError(RuntimeError):
@@ -185,14 +187,36 @@ class SteamQRLogin:
                 yield LoginEvent(LoginStatus.QR_READY, qr_code=render_qr_png(challenge_url))
                 deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
                 scanned_sent = False
+                transient_errors = 0
 
                 while (remaining := deadline - time.monotonic()) > 0:
                     await asyncio.sleep(min(interval, remaining))
-                    polled = await self._post_auth(
-                        session,
-                        "PollAuthSessionStatus",
-                        {"client_id": client_id, "request_id": request_id},
-                    )
+                    poll_remaining = deadline - time.monotonic()
+                    if poll_remaining <= 0:
+                        break
+                    try:
+                        polled = await asyncio.wait_for(
+                            self._post_auth(
+                                session,
+                                "PollAuthSessionStatus",
+                                {"client_id": client_id, "request_id": request_id},
+                            ),
+                            timeout=min(self._timeout, poll_remaining),
+                        )
+                    except TimeoutError:
+                        if time.monotonic() >= deadline:
+                            break
+                        transient_errors += 1
+                        if transient_errors > MAX_TRANSIENT_ERRORS:
+                            raise
+                        continue
+                    except _SteamAuthEResultError as exc:
+                        if exc.eresult in RETRYABLE_ERESULTS:
+                            transient_errors += 1
+                            if transient_errors <= MAX_TRANSIENT_ERRORS:
+                                continue
+                        raise
+                    transient_errors = 0
                     if new_client_id := polled.get("new_client_id"):
                         client_id = str(new_client_id)
                     if polled.get("had_remote_interaction") and not scanned_sent:

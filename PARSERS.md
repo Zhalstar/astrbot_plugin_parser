@@ -391,7 +391,7 @@ yt-dlp 请求成功结束后，插件保存服务端下发的 Cookie 更新，�
 
 - **免登录搜索与预览**：使用 `Wallpaper搜索 <关键词>` 或在 WebUI 选择 Wallpaper，默认免 API Key 读取创意工坊公开搜索页（按相关性排序），卡片优先展示文件体积、类型与分辨率；填写 `steam_api_key` 后优先调用官方 `IPublishedFileService/QueryFiles/v1/`。详情通过免 Key 的 `ISteamRemoteStorage/GetPublishedFileDetails/v1/` 获取元数据，再读取公开工坊页补全作者、头像、完整简介和评论。
 - **评论与翻页**：遵循全局「评论请求数量」，解析阶段保留页面内嵌的全部公开评论；页面未嵌评论或需查看更多页时，通过公开的 `/comment/PublishedFile_Public/render/` 接口读取并在 WebUI 支持续页加载。
-- **本体下载（默认关闭）**：需在「解析器 → Wallpaper」中显式开启「下载壁纸本体」（`download_source`），并使用已购买 Wallpaper Engine 的 Steam 账号在「平台管理」或聊天发送 `扫码登录 wallpaper` 完成登录（也可在 Cookies 中填入 `{"account_name":"...","refresh_token":"..."}`）。视频壁纸通过 `MediaSource` 按需延迟下载；Scene 场景壁纸开启 `unpack_scene` 后会自动解包 `.pkg`/`.tex` 提取主背景图与音频，下载目录按版本缓存并自动 LRU 淘汰，超限（`network.source_max_size`）时自动跳过本体仅展示预览。
+- **本体下载（默认关闭）**：需在「解析器 → Wallpaper」中显式开启「下载壁纸本体」（`download_source`），并使用已购买 Wallpaper Engine 的 Steam 账号在「平台管理」或聊天发送 `扫码登录 wallpaper` 完成登录（也可在 Cookies 中填入 `{"account_name":"...","refresh_token":"..."}`）。扫码登录全流程仅发送 1 张二维码，轮询时静默跟进 Steam 轮换的 `client_id` 避免聊天刷屏；未扫码 60 秒后过期，已扫码后保留至少 30 秒确认时间，服务端返回过期或拒绝等终止状态会提前结束，临时性 `EResult` 会在轮询窗口内有限次重试。视频壁纸通过 `MediaSource` 按需延迟下载；Scene 场景壁纸开启 `unpack_scene` 后会自动解包 `.pkg`/`.tex` 提取主背景图与音频，下载目录按版本缓存并自动 LRU 淘汰，超限（`network.source_max_size`）时自动跳过本体仅展示预览。
 - **可选依赖**：仅使用免登录搜索、预览和评论时无需额外依赖。使用扫码登录需安装 `qrcode`；开启本体下载需安装 `cryptography`（以及处理 Zstd 分片时的 `zstandard`）；解包 LZ4 压缩的 `.tex` 纹理需安装 `lz4`。未安装时会自动降级并提示缺失项。
 
 实现见 [wallpaper/](core/parsers/wallpaper/)。测试见 [tests/parsers/wallpaper/](tests/parsers/wallpaper/)。
