@@ -120,6 +120,9 @@ class ParserItem(ConfigNode):
     api_hash: str | None
     allow_private: bool | None
     respect_single_param: bool | None
+    steam_api_key: str | None
+    download_source: bool | None
+    unpack_scene: bool | None
 
     @property
     def name(self) -> str:
@@ -166,6 +169,7 @@ class ParserConfig(ConfigNodeContainer):
     taptap: ParserItem
     coolapk: ParserItem
     telegram: ParserItem
+    wallpaper: ParserItem
 
     def __init__(self, nodes: list[dict[str, Any]]):
         super().__init__(nodes, item_cls=ParserItem)

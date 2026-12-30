@@ -1453,6 +1453,45 @@
                         "default": ""
                     }
                 }
+            },
+            "wallpaper": {
+                "name": "Wallpaper Engine",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "cookies": {
+                        "description": "Cookies / Steam 登录凭据",
+                        "hint": "选填。开启本体下载后，可通过「扫码登录 wallpaper」自动保存 Steam 凭据，或手填 JSON {\"account_name\":\"...\",\"refresh_token\":\"...\"}。",
+                        "type": "text",
+                        "default": ""
+                    },
+                    "steam_api_key": {
+                        "description": "Steam Web API Key",
+                        "hint": "选填。填入后搜索优先走官方 IPublishedFileService/QueryFiles/v1/；留空时免 Key 解析公开搜索页。",
+                        "type": "string",
+                        "default": ""
+                    },
+                    "download_source": {
+                        "description": "下载壁纸本体",
+                        "hint": "默认关闭。开启并登录已购 Wallpaper Engine 的 Steam 账号后，未超限时按需下载视频或解包场景壁纸。",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "unpack_scene": {
+                        "description": "解包 Scene 场景壁纸",
+                        "hint": "开启本体下载时生效，自动解包 .pkg/.tex 提取主要背景图与音频。",
+                        "type": "bool",
+                        "default": true
+                    }
+                }
             }
         },
         "default": [
@@ -1693,6 +1732,15 @@
                 "cookies": "",
                 "allow_private": false,
                 "respect_single_param": false
+            },
+            {
+                "__template_key": "wallpaper",
+                "enable": false,
+                "use_proxy": true,
+                "cookies": "",
+                "steam_api_key": "",
+                "download_source": false,
+                "unpack_scene": true
             }
         ]
     }

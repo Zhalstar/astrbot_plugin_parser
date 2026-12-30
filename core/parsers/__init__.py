@@ -30,6 +30,7 @@ from .tieba import TiebaParser
 from .tiktok import TikTokParser
 from .toutiao import ToutiaoParser
 from .v2ex import V2EXParser
+from .wallpaper import WallpaperParser
 from .wechat_article import WeChatArticleParser
 from .weibo import WeiBoParser
 from .weishi import WeishiParser
@@ -80,4 +81,5 @@ __all__ = [
     "LofterParser",
     "TapTapParser",
     "TelegramParser",
+    "WallpaperParser",
 ]

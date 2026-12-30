@@ -596,6 +596,15 @@ url = "https://www.v2ex.com/t/1246997"
 desc = "《黑神话：悟空》Steam 商店页，包含截图、预告片和玩家评测。"
 url = "https://store.steampowered.com/app/2358720/"
 
+[wallpaper.workshop]
+desc = "Wallpaper Engine 公开创意工坊作品页（Pac-Man）。"
+url = "https://steamcommunity.com/sharedfiles/filedetails/?id=1425503532"
+live = true
+
+[wallpaper.workshop_alt]
+desc = "Wallpaper Engine workshop 路径且 id 不在首位。"
+url = "https://steamcommunity.com/workshop/filedetails/?l=schinese&id=1425503532"
+
 [telegram.public_post]
 desc = "Telegram 官方公开频道帖子。"
 url = "https://t.me/telegram/1"
