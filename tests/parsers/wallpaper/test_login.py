@@ -59,11 +59,12 @@ def test_credential_resolution_helpers(make_parser_config):
 
 
 @pytest.mark.asyncio
-async def test_steam_qr_login_flow(monkeypatch):
+async def test_steam_qr_login_flow_does_not_spam_qr_on_rotation(monkeypatch):
     pytest.importorskip("qrcode")
     login = SteamQRLogin()
     tok = _make_jwt({"sub": "76561198000000009", "exp": int(time.time()) + 3600})
     expired = _make_jwt({"sub": "76561198000000009", "exp": int(time.time()) - 100})
+    seen_polls: list[dict] = []
     responses = iter(
         [
             {
@@ -72,12 +73,18 @@ async def test_steam_qr_login_flow(monkeypatch):
                 "challenge_url": "https://s.team/q/1/100",
                 "interval": 2.0,
             },
+            {
+                "new_client_id": "200",
+                "new_challenge_url": "https://s.team/q/1/200",
+            },
             {"had_remote_interaction": True},
             {"account_name": "gamer", "refresh_token": tok},
         ]
     )
 
     async def fake_post(session, method, payload):
+        if method == "PollAuthSessionStatus":
+            seen_polls.append(dict(payload))
         return next(responses)
 
     monkeypatch.setattr(login, "_post_auth", fake_post)
@@ -87,10 +94,12 @@ async def test_steam_qr_login_flow(monkeypatch):
     )
 
     events = [event async for event in login.run()]
+    assert len(events) == 3
     assert events[0].status == LoginStatus.QR_READY
     assert events[0].qr_code and events[0].qr_code.startswith(b"\x89PNG")
     assert events[1].status == LoginStatus.SCANNED
     assert isinstance(events[2], LoginCredential)
+    assert [p["client_id"] for p in seen_polls] == ["100", "200", "200"]
     saved = json.loads(events[2].cookies)
     assert saved == {"account_name": "gamer", "refresh_token": tok}
     assert await SteamQRLogin.check(events[2].cookies) is True
@@ -98,6 +107,58 @@ async def test_steam_qr_login_flow(monkeypatch):
     assert await SteamQRLogin.check("steamLoginSecure=abc") is None
     assert await SteamQRLogin.check("not-a-valid-token") is False
     assert await SteamQRLogin.check("") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("eresult_header", "expected"),
+    [("27", LoginStatus.EXPIRED), ("9", LoginStatus.FAILED)],
+)
+async def test_steam_qr_login_handles_eresult_headers(
+    monkeypatch, eresult_header, expected
+):
+    from unittest.mock import MagicMock
+
+    pytest.importorskip("qrcode")
+    login = SteamQRLogin()
+
+    call_idx = 0
+
+    def fake_session_post(self, url, **kwargs):
+        nonlocal call_idx
+        call_idx += 1
+        resp = MagicMock()
+        resp.__aenter__ = AsyncMock(return_value=resp)
+        resp.__aexit__ = AsyncMock(return_value=None)
+        resp.status = 200
+        if call_idx == 1:
+            resp.headers = {"x-eresult": "1"}
+            resp.json = AsyncMock(
+                return_value={
+                    "response": {
+                        "client_id": "100",
+                        "request_id": "req1==",
+                        "challenge_url": "https://s.team/q/1/100",
+                        "interval": 2.0,
+                    }
+                }
+            )
+        else:
+            resp.headers = {"x-eresult": eresult_header}
+            resp.json = AsyncMock(return_value={"response": {}})
+        return resp
+
+    monkeypatch.setattr(
+        "data.plugins.astrbot_plugin_parser.core.parsers.wallpaper.login.aiohttp.ClientSession.post",
+        fake_session_post,
+    )
+    monkeypatch.setattr(
+        "data.plugins.astrbot_plugin_parser.core.parsers.wallpaper.login.asyncio.sleep",
+        AsyncMock(return_value=None),
+    )
+
+    events = [event async for event in login.run()]
+    assert [e.status for e in events] == [LoginStatus.QR_READY, expected]
 
 
 @pytest.mark.asyncio

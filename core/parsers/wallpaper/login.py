@@ -23,7 +23,18 @@ if TYPE_CHECKING:
 STEAM_AUTH_API = "https://api.steampowered.com/IAuthenticationService"
 STEAM_CLIENT_PLATFORM = 1  # EAuthTokenPlatformType_SteamClient
 STEAM_OS_WIN10 = 16
-POLL_TIMEOUT_SECONDS = 180
+POLL_TIMEOUT_SECONDS = 60
+SCANNED_GRACE_SECONDS = 30
+ERESULT_OK = 1
+ERESULT_EXPIRED = 27
+
+
+class _SteamAuthEResultError(RuntimeError):
+    """Raised when Steam returns a non-OK x-eresult header for auth polling."""
+
+    def __init__(self, eresult: int) -> None:
+        super().__init__(f"Steam auth EResult={eresult}")
+        self.eresult = eresult
 
 
 def render_qr_png(url: str) -> bytes:
@@ -133,6 +144,11 @@ class SteamQRLogin:
         async with session.post(url, data=form, proxy=self._proxy) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Steam auth HTTP {resp.status}")
+            raw_eresult = (resp.headers.get("x-eresult") or "").strip()
+            if raw_eresult.isdigit():
+                eresult = int(raw_eresult)
+                if eresult != ERESULT_OK:
+                    raise _SteamAuthEResultError(eresult)
             data = await resp.json(content_type=None)
         if not isinstance(data, dict) or not isinstance(data.get("response"), dict):
             raise RuntimeError("Invalid Steam auth response")
@@ -170,8 +186,8 @@ class SteamQRLogin:
                 deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
                 scanned_sent = False
 
-                while time.monotonic() < deadline:
-                    await asyncio.sleep(interval)
+                while (remaining := deadline - time.monotonic()) > 0:
+                    await asyncio.sleep(min(interval, remaining))
                     polled = await self._post_auth(
                         session,
                         "PollAuthSessionStatus",
@@ -179,13 +195,11 @@ class SteamQRLogin:
                     )
                     if new_client_id := polled.get("new_client_id"):
                         client_id = str(new_client_id)
-                    if new_challenge := polled.get("new_challenge_url"):
-                        challenge_url = str(new_challenge)
-                        yield LoginEvent(
-                            LoginStatus.QR_READY, qr_code=render_qr_png(challenge_url)
-                        )
                     if polled.get("had_remote_interaction") and not scanned_sent:
                         scanned_sent = True
+                        deadline = max(
+                            deadline, time.monotonic() + SCANNED_GRACE_SECONDS
+                        )
                         yield LoginEvent(LoginStatus.SCANNED)
 
                     refresh_token = str(polled.get("refresh_token") or "").strip()
@@ -202,6 +216,14 @@ class SteamQRLogin:
                         return
 
                 yield LoginEvent(LoginStatus.EXPIRED)
+        except _SteamAuthEResultError as exc:
+            if exc.eresult == ERESULT_EXPIRED:
+                yield LoginEvent(LoginStatus.EXPIRED)
+            else:
+                logger.warning(
+                    "[wallpaper] Steam QR login ended with EResult=%d", exc.eresult
+                )
+                yield LoginEvent(LoginStatus.FAILED)
         except ImportError:
             logger.warning("[wallpaper] QR login requires the 'qrcode' package")
             yield LoginEvent(LoginStatus.FAILED)
