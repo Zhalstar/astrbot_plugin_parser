@@ -582,6 +582,12 @@ url = "https://youtu.be/wH65b_4kTHA"
 desc = "解析 YouTube 标准观看页链接。"
 url = "https://www.youtube.com/watch?v=DVt13wPJqmw"
 
+[youtube.community_post]
+desc = "YouTube 官方图文帖，包含公开评论。"
+url = "https://www.youtube.com/post/UgkxMR8C4So-ZCHg_Ygv7Ldext53svEy57Xq"
+media = "img"
+live = true
+
 [v2ex.topic]
 desc = "V2EX 公开主题。"
 url = "https://www.v2ex.com/t/1246997"

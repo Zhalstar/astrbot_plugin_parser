@@ -55,7 +55,7 @@ _✨ 万能解析 ✨_
 | Tiktok | ✅ | ✅ | ❌ | ❌ | — | 海外抖音 |
 | Instagram | ✅* | ✅* | ❌ | ❌ | ❌ | Stories 需要 Cookie |
 | X | ✅ | ✅ | ✅ | ❌ | — | 通过 FxTwitter 解析，评论取首批 |
-| YouTube | ✅* | ❌ | ✅ | ✅ | ❌ | 热门评论预览，部分视频需要 Cookie |
+| YouTube | ✅* | ✅ | ✅ | ✅ | ❌ | 图文支持公开社区帖，部分视频需要 Cookie |
 | V2EX | 🚫 | ✅ | ✅ | ✅ | — | 搜索经 SoV2EX 索引 |
 | Steam | ✅ | ✅ | ✅ | ✅ | — | 商店游戏搜索、商店页及玩家评测 |
 | Telegram | ✅ | ✅ | ❌ | ❌ | ✅ | [私密链接](PARSERS.md#telegram)默认关闭，需单独开启并登录 |

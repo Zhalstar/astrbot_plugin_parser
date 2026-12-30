@@ -1,5 +1,6 @@
 """Test YouTube media selection."""
 
+import json
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, Mock
 
@@ -13,7 +14,9 @@ from data.plugins.astrbot_plugin_parser.core.downloaders.ytdlp import (
 )
 from data.plugins.astrbot_plugin_parser.core.exception import DurationLimitException
 from data.plugins.astrbot_plugin_parser.core.models import (
+    GalleryContent,
     ImageContent,
+    TextContent,
     VideoChapter,
     VideoContent,
 )
@@ -281,3 +284,253 @@ async def test_video_comment_preview(
         )
     else:
         assert first.replies == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "image_count",
+    [
+        pytest.param(0, id="text"),
+        pytest.param(1, id="single-image"),
+        pytest.param(2, id="gallery"),
+    ],
+)
+async def test_community_post_parses_text_and_ordered_images(
+    image_count, make_parser, http, body_response, downloader
+):
+    parser = make_parser(YouTubeParser)
+    parser.cfg.collection.max_comments = 2
+    url = CASES["youtube"]["community_post"].url
+    post_id = url.rsplit("/", 1)[-1]
+    images = [
+        f"https://yt3.ggpht.com/image-{index}-large" for index in range(image_count)
+    ]
+    rows = [
+        {
+            "backstageImageRenderer": {
+                "image": {
+                    "thumbnails": [
+                        {"url": image_url.replace("-large", "-small"), "width": 240},
+                        {"url": image_url, "width": 640},
+                    ]
+                }
+            }
+        }
+        for image_url in images
+    ]
+    avatar_url = "https://yt3.ggpht.com/avatar"
+    post_data = {
+        "postId": post_id,
+        "contentText": {"runs": [{"text": "First line\n"}, {"text": "Second line"}]},
+        "authorText": {"runs": [{"text": "Example channel"}]},
+        "authorEndpoint": {"browseEndpoint": {"browseId": "UCexample"}},
+        "authorThumbnail": {
+            "thumbnails": [{"url": avatar_url.removeprefix("https:"), "width": 48}]
+        },
+        "voteCount": {"simpleText": "1.2K"},
+        "commentCount": {"simpleText": "16"},
+    }
+    if image_count == 1:
+        post_data["backstageAttachment"] = rows[0]
+    elif image_count > 1:
+        post_data["backstageAttachment"] = {"postMultiImageRenderer": {"images": rows}}
+    data = {
+        "contents": [
+            {
+                "backstagePostRenderer": {
+                    "postId": "other",
+                    "contentText": {"simpleText": "Other post"},
+                }
+            },
+            {
+                "backstagePostThreadRenderer": {
+                    "post": {"backstagePostRenderer": post_data}
+                }
+            },
+        ]
+    }
+    http.get.side_effect = [
+        body_response(f"<script>var ytInitialData = {json.dumps(data)};</script>")
+    ]
+
+    post = await parser.parse(*parser.search_url(f"{url}?si=sample"))
+
+    http.get.assert_called_once_with(
+        url, headers={"Accept-Language": "en-US"}, allow_redirects=False
+    )
+    assert post.url == url
+    assert post.source_id == post_id
+    assert post.author and post.author.name == "Example channel"
+    assert post.author.profile_url == "https://www.youtube.com/channel/UCexample"
+    assert post.author.avatar is not None
+    assert post.like_count == 1200
+    assert post.approximate_counts == {"like_count": "1.2K"}
+    assert post.comment_count == 16
+    assert post.contents is not None
+    assert isinstance(post.contents[0], TextContent)
+    assert post.contents[0].text == "First line\nSecond line"
+    assert len(contents_of_type(post, ImageContent)) == image_count
+    assert any(isinstance(item, GalleryContent) for item in post.contents) is (
+        image_count > 1
+    )
+    assert [call.args[0] for call in download_calls(downloader, ".jpg")] == [
+        *images,
+        avatar_url,
+    ]
+    assert post.comments == []
+    assert post.comment_thread is None
+    http.post.assert_not_called()
+
+
+@pytest.fixture
+def community_post_with_comments(body_response):
+    url = CASES["youtube"]["community_post"].url
+    data = {
+        "contents": [
+            {
+                "backstagePostRenderer": {
+                    "postId": url.rsplit("/", 1)[-1],
+                    "contentText": {"simpleText": "Community post"},
+                },
+            },
+            {
+                "itemSectionRenderer": {
+                    "sectionIdentifier": "comment-item-section",
+                    "contents": [community_continuation("first-page")],
+                },
+            },
+        ]
+    }
+    html = f"<script>var ytInitialData = {json.dumps(data)};</script>"
+    return url, body_response(html)
+
+
+def community_continuation(token):
+    return {
+        "continuationItemRenderer": {
+            "continuationEndpoint": {"continuationCommand": {"token": token}},
+        },
+    }
+
+
+def community_comment_page(*comment_ids, next_cursor=None, total=None):
+    rows = []
+    if total is not None:
+        rows.append(
+            {"commentsHeaderRenderer": {"commentsCount": {"simpleText": total}}}
+        )
+    for comment_id in comment_ids:
+        rows.append(
+            {
+                "commentThreadRenderer": {
+                    "commentViewModel": {"commentViewModel": {"commentId": comment_id}},
+                    "replies": {"contents": [community_continuation("replies")]},
+                },
+            }
+        )
+    if next_cursor:
+        rows.append(community_continuation(next_cursor))
+    return {
+        "onResponseReceivedEndpoints": [
+            {
+                (
+                    "reloadContinuationItemsCommand"
+                    if total is not None
+                    else "appendContinuationItemsAction"
+                ): {"continuationItems": rows},
+            }
+        ],
+        "frameworkUpdates": {
+            "entityBatchUpdate": {
+                "mutations": [
+                    {
+                        "payload": {
+                            "commentEntityPayload": {
+                                "properties": {
+                                    "commentId": comment_id,
+                                    "content": {"content": f"Comment {comment_id}"},
+                                },
+                                "author": {
+                                    "displayName": f"Author {comment_id}",
+                                    "avatarThumbnailUrl": "//yt3.ggpht.com/comment-avatar",
+                                },
+                                "toolbar": {
+                                    "likeCountNotliked": "7",
+                                    "replyCount": "3",
+                                },
+                            },
+                        },
+                    }
+                    for comment_id in reversed(comment_ids)
+                ],
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_community_post_reads_comments_in_thread_order_and_paginates(
+    make_parser, http, response, community_post_with_comments
+):
+    parser = make_parser(YouTubeParser)
+    parser.cfg.collection.max_comments = 1
+    url, post_response = community_post_with_comments
+    http.get.side_effect = [post_response]
+    http.post.side_effect = [
+        response(community_comment_page("a", "b", next_cursor="next-page", total="98")),
+        response(community_comment_page("c")),
+    ]
+
+    post = await parser.parse(*parser.search_url(url))
+
+    assert post.comment_count == 98
+    assert [(item.source_id, item.text) for item in post.comments] == [
+        ("a", "Comment a"),
+        ("b", "Comment b"),
+    ]
+    first = post.comments[0]
+    assert (first.author, first.like_count, first.reply_count) == ("Author a", 7, 3)
+    assert first.avatar is not None
+    assert post.comment_thread is not None
+    assert post.comment_thread.state == "more"
+
+    page = await parser.get_comment_page(
+        post.comment_thread, post.comment_thread.next_position
+    )
+
+    assert [item.text for item in page.items] == ["Comment c"]
+    assert page.next_position is None
+    assert [
+        call.kwargs["json"]["continuation"] for call in http.post.call_args_list
+    ] == ["first-page", "next-page"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_comments", [0, 2])
+async def test_community_post_keeps_body_without_initial_comments(
+    max_comments, make_parser, http, response, community_post_with_comments
+):
+    parser = make_parser(YouTubeParser)
+    parser.cfg.collection.max_comments = max_comments
+    url, post_response = community_post_with_comments
+    http.get.side_effect = [post_response, post_response]
+    http.post.side_effect = [
+        response(status=503),
+        response(community_comment_page("a", total="1")),
+    ]
+
+    post = await parser.parse(*parser.search_url(url))
+
+    assert [item.text for item in contents_of_type(post, TextContent)] == [
+        "Community post"
+    ]
+    assert post.comments == []
+    if not max_comments:
+        assert post.comment_thread is None
+        http.post.assert_not_called()
+        return
+
+    assert post.comment_thread is not None
+    assert post.comment_thread.state == "retry_first"
+    page = await parser.get_comment_page(post.comment_thread, None)
+    assert [item.text for item in page.items] == ["Comment a"]

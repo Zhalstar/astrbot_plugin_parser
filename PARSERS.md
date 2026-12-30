@@ -357,6 +357,8 @@ YouTube 视频链接由 yt-dlp 解析，请求沿用 yt-dlp 的默认 `User-Agen
 
 要启用解析或配置 Cookie，请在插件页的「平台管理」中找到 `YouTube`。
 
+公开社区帖（`youtube.com/post/...`）通过公开页面获取正文、作者、图片及页面提供的互动数。多张图片按原顺序组成图集。启用评论采集后，通过页面提供的游标读取首批一级评论及回复数，WebUI 可继续加载后续评论。
+
 yt-dlp 请求成功结束后，插件保存服务端下发的 Cookie 更新，后续视频解析、下载和评论请求复用该会话。手动修改或清空配置中的 Cookie 会替换已保存的会话。YouTube 要求重新登录时，仍需提供有效的 Cookie。
 
 使用 yt-dlp 预览热门评论，支持普通视频和 Shorts，无需 YouTube Data API Key。`collection.max_comments` 控制采集的一级评论数，设为 `0` 时跳过。开启 `collection.fetch_comment_replies` 后补取楼中楼，每条一级评论请求最多 3 条回复。视频评论总数沿用视频元数据，评论关闭或采集失败时仍可解析视频。WebUI 可查看采集到的评论预览。

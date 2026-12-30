@@ -1,3 +1,4 @@
+import json
 import re
 from collections import defaultdict
 from collections.abc import Iterator
@@ -16,11 +17,13 @@ from ..config import PluginConfig
 from ..constants import COMMON_HEADER
 from ..downloaders import AiohttpDownloader, YtDlpDownloader
 from ..downloaders.ytdlp import read_subtitle_tracks
-from ..exception import ParseException
+from ..exception import ContentUnavailableError, ParseException
 from ..models import (
     Author,
     Comment,
     CommentThread,
+    Content,
+    GalleryContent,
     ImageContent,
     Post,
     TextContent,
@@ -31,6 +34,7 @@ from ..utils.cookie import CookieJar
 from ..utils.counts import parse_count
 from ..utils.time import parse_duration
 from ..utils.url import is_trusted_https_url
+from ..utils.webpage import fetch_public_page
 from .base import BaseParser, Platform, handle
 
 SUBTITLE_HOSTS = (
@@ -65,6 +69,9 @@ _INNERTUBE_CONTEXT = {
 # Request video results only.
 _VIDEO_FILTER = "EgIQAQ%3D%3D"
 _THUMBNAIL_HOSTS = ("ytimg.com", "ggpht.com", "googleusercontent.com")
+_POST_DATA_PATTERN = re.compile(
+    r"""(?:\bytInitialData|window\[['"]ytInitialData['"]\])\s*=\s*(?=\{)"""
+)
 _VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 _COMMENT_VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 _CHANNEL_ID_PATTERN = re.compile(r"[\w-]+", re.ASCII)
@@ -86,7 +93,7 @@ _VIEW_COUNT_UNITS = {
 
 
 class YouTubeParser(BaseParser):
-    """YouTube 视频解析器。"""
+    """Parse YouTube videos and public community posts."""
 
     platform: ClassVar[Platform] = Platform(name="youtube", display_name="YouTube")
     BASE_URL: ClassVar[str] = "https://www.youtube.com"
@@ -119,11 +126,11 @@ class YouTubeParser(BaseParser):
     async def get_comment_page(
         self, thread: CommentThread, position: PagePosition | None
     ) -> Page[Comment]:
-        """Read a bounded preview of a video's top comments.
+        """Read a video preview or a page of community post comments.
 
         Args:
-            thread: YouTube video whose comments should be read.
-            position: None for the preview request.
+            thread: YouTube video or community post whose comments should be read.
+            position: Continuation cursor, or None to request the first page.
 
         Returns:
             Comments and replies in the order provided by the extractor.
@@ -131,6 +138,17 @@ class YouTubeParser(BaseParser):
         Raises:
             ParseException: The request is invalid or comment extraction failed.
         """
+        if thread.kind == "community_post":
+            if self.cfg.collection.max_comments <= 0:
+                return Page(())
+            if position is None:
+                _, position = await self._fetch_community_post(thread.source_id)
+                if position is None:
+                    return Page(())
+            if not isinstance(position, str) or not position:
+                raise ParseException("Invalid YouTube community comment cursor")
+            return await self._fetch_community_comments(thread.source_id, position)
+
         if (
             thread.kind != "video"
             or position is not None
@@ -227,6 +245,216 @@ class YouTubeParser(BaseParser):
                 for comment_id, comment in roots
             ),
             first_page_only=bool(roots),
+        )
+
+    async def _fetch_community_post(self, post_id: str) -> tuple[dict, str | None]:
+        url = f"{self.BASE_URL}/post/{post_id}"
+        html, _ = await fetch_public_page(
+            self.session, url, ("youtube.com",), headers={"Accept-Language": "en-US"}
+        )
+        match = _POST_DATA_PATTERN.search(html)
+        if match is None:
+            raise ContentUnavailableError("YouTube 社区帖页面未返回公开内容")
+        try:
+            data, _ = json.JSONDecoder().raw_decode(html, match.end())
+        except json.JSONDecodeError as exc:
+            raise ContentUnavailableError("YouTube 社区帖页面数据无效") from exc
+
+        post = next(
+            (
+                item
+                for item in _iter_renderers(data, "backstagePostRenderer")
+                if item.get("postId") == post_id
+            ),
+            None,
+        )
+        if post is None:
+            raise ContentUnavailableError("YouTube 社区帖不存在或无法公开访问")
+
+        comment_section = next(
+            (
+                item
+                for item in _iter_renderers(data, "itemSectionRenderer")
+                if item.get("sectionIdentifier") == "comment-item-section"
+            ),
+            {},
+        )
+        return post, _community_comment_cursor(comment_section.get("contents"))
+
+    async def _fetch_community_comments(
+        self, post_id: str, cursor: str
+    ) -> Page[Comment]:
+        try:
+            async with self.session.post(
+                f"{self.BASE_URL}/youtubei/v1/browse?prettyPrint=false",
+                json={"context": _INNERTUBE_CONTEXT, "continuation": cursor},
+                headers={"Referer": f"{self.BASE_URL}/post/{post_id}"},
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise ParseException(
+                        f"YouTube community comments returned HTTP {response.status}"
+                    )
+                data = msgspec.json.decode(await response.read())
+        except (ClientError, TimeoutError, msgspec.DecodeError) as exc:
+            raise ParseException("YouTube community comments request failed") from exc
+
+        endpoints = _get_path(data, "onResponseReceivedEndpoints")
+        if not isinstance(endpoints, list):
+            raise ParseException(
+                "YouTube community comments returned an invalid response"
+            )
+        rows = []
+        for endpoint in endpoints:
+            for key in (
+                "reloadContinuationItemsCommand",
+                "appendContinuationItemsAction",
+            ):
+                items = _get_path(endpoint, key, "continuationItems")
+                if isinstance(items, list):
+                    rows.extend(items)
+
+        entities = {
+            comment_id: payload
+            for payload in _iter_renderers(
+                _get_path(data, "frameworkUpdates"), "commentEntityPayload"
+            )
+            if (
+                comment_id := parse_comment_id(
+                    _get_path(payload, "properties", "commentId")
+                )
+            )
+        }
+        header = next(_iter_renderers(rows, "commentsHeaderRenderer"), {})
+        comments = []
+        for row in rows:
+            comment_id = parse_comment_id(
+                _get_path(
+                    row,
+                    "commentThreadRenderer",
+                    "commentViewModel",
+                    "commentViewModel",
+                    "commentId",
+                )
+            )
+            if comment_id is None or comment_id not in entities:
+                continue
+            entity = entities[comment_id]
+            body = _get_path(entity, "properties", "content", "content")
+            if not isinstance(body, str) or not body.strip():
+                continue
+            name = _get_path(entity, "author", "displayName")
+            avatar_url = _get_path(entity, "author", "avatarThumbnailUrl")
+            if isinstance(avatar_url, str) and avatar_url.startswith("//"):
+                avatar_url = f"https:{avatar_url}"
+            comments.append(
+                Comment(
+                    author=name if isinstance(name, str) else "",
+                    avatar=self.downloader.download(avatar_url, default_suffix=".jpg")
+                    if isinstance(avatar_url, str)
+                    and is_trusted_https_url(avatar_url, _THUMBNAIL_HOSTS)
+                    else None,
+                    contents=(TextContent(body),),
+                    source_id=comment_id,
+                    like_count=_parse_count_label(
+                        _get_path(entity, "toolbar", "likeCountNotliked")
+                    ),
+                    reply_count=_parse_count_label(
+                        _get_path(entity, "toolbar", "replyCount")
+                    ),
+                )
+            )
+
+        return Page(
+            tuple(comments),
+            next_position=_community_comment_cursor(rows),
+            total=_parse_count_label(_text(header.get("commentsCount"))),
+        )
+
+    @handle(
+        "youtube.com/post/",
+        r"youtube\.com/post/(?P<post_id>[A-Za-z0-9_-]+)",
+    )
+    async def _parse_community_post(self, searched: re.Match[str]) -> Post:
+        post_id = searched["post_id"]
+        url = f"{self.BASE_URL}/post/{post_id}"
+        post, cursor = await self._fetch_community_post(post_id)
+
+        text = _text(post.get("contentText")).strip()
+        contents: list[Content] = [TextContent(text)] if text else []
+        attachment = post.get("backstageAttachment")
+        images = []
+        rows = _get_path(attachment, "postMultiImageRenderer", "images")
+        for row in rows if isinstance(rows, list) else [attachment]:
+            thumbnails = _get_path(row, "backstageImageRenderer", "image", "thumbnails")
+            image_url = _thumbnail_url(thumbnails)
+            if image_url and is_trusted_https_url(image_url, _THUMBNAIL_HOSTS):
+                images.append(
+                    ImageContent(
+                        self.downloader.download(image_url, default_suffix=".jpg")
+                    )
+                )
+        if len(images) > 1:
+            contents.append(GalleryContent(tuple(images)))
+        else:
+            contents.extend(images)
+        if not contents:
+            raise ContentUnavailableError("YouTube 社区帖未返回正文或图片")
+
+        name = _text(post.get("authorText")).strip()
+        channel_id = _get_path(post, "authorEndpoint", "browseEndpoint", "browseId")
+        if not isinstance(channel_id, str) or not _CHANNEL_ID_PATTERN.fullmatch(
+            channel_id
+        ):
+            channel_id = None
+        avatar_url = _thumbnail_url(_get_path(post, "authorThumbnail", "thumbnails"))
+        author = (
+            Author(
+                name,
+                avatar=self.downloader.download(avatar_url, default_suffix=".jpg")
+                if avatar_url and is_trusted_https_url(avatar_url, _THUMBNAIL_HOSTS)
+                else None,
+                source_id=channel_id,
+                profile_url=f"{self.BASE_URL}/channel/{channel_id}"
+                if channel_id
+                else None,
+            )
+            if name
+            else None
+        )
+        likes = _text(post.get("voteCount"))
+        like_count = _parse_count_label(likes)
+        comment_count = _parse_count_label(_text(post.get("commentCount")))
+        comments = []
+        comment_thread = None
+        if cursor and self.cfg.collection.max_comments > 0:
+            try:
+                page = await self._fetch_community_comments(post_id, cursor)
+            except ParseException:
+                comment_thread = CommentThread(
+                    "community_post", post_id, state="retry_first"
+                )
+            else:
+                comments = list(page.items)
+                comment_thread = CommentThread.from_page(
+                    "community_post", post_id, page
+                )
+                if page.total is not None:
+                    comment_count = page.total
+
+        return Post(
+            platform=self.platform,
+            source_id=post_id,
+            url=url,
+            author=author,
+            contents=contents,
+            like_count=like_count,
+            approximate_counts={"like_count": likes}
+            if like_count is not None and parse_count(likes) is None
+            else {},
+            comment_count=comment_count,
+            comments=comments,
+            comment_thread=comment_thread,
         )
 
     @handle("youtu", r"youtu\.be/[A-Za-z\d\._\?%&\+\-=/#]+")
@@ -376,7 +604,7 @@ class YouTubeParser(BaseParser):
         """
         results: list[Post] = []
         seen: set[str] = set()
-        for video in _iter_video_renderers(data):
+        for video in _iter_renderers(data, "videoRenderer"):
             post = self._build_search_post(video)
             if post is None or post.source_id in seen:
                 continue
@@ -490,7 +718,7 @@ class YouTubeParser(BaseParser):
             author=author,
             summary=summary,
             duration=parse_duration(_text(video.get("lengthText"))),
-            view_count=_search_view_count(_text(video.get("viewCountText"))),
+            view_count=_parse_count_label(_text(video.get("viewCountText"))),
         )
 
     async def _fetch_author_info(self, channel_id: str):
@@ -561,8 +789,10 @@ class BrowseResponse(Struct):
         return self.metadata.channelMetadataRenderer.description
 
 
-def _search_view_count(label: str) -> int | None:
-    """Read a numeric YouTube view label, excluding live and premiere audiences."""
+def _parse_count_label(label: object) -> int | None:
+    """Read a numeric YouTube count label, including compact suffixes."""
+    if not isinstance(label, str):
+        return parse_count(label)
     match = _VIEW_COUNT_PATTERN.fullmatch(label.strip())
     if match is None:
         return None
@@ -645,27 +875,37 @@ def _thumbnail_url(thumbnails: object) -> str:
         if width_value > best_width:
             best_url = url
             best_width = width_value
-    return best_url
+    return f"https:{best_url}" if best_url.startswith("//") else best_url
 
 
-def _iter_video_renderers(data: object) -> Iterator[dict]:
-    """递归遍历搜索响应，依次产出所有 videoRenderer。
-
-    Args:
-        data: 搜索响应的任意 JSON 节点。
-
-    Yields:
-        响应中出现的 videoRenderer 对象。
-    """
+def _iter_renderers(data: object, key: str) -> Iterator[dict]:
+    """Yield renderers with the given key in source order."""
     if isinstance(data, dict):
-        renderer = data.get("videoRenderer")
+        renderer = data.get(key)
         if isinstance(renderer, dict):
             yield renderer
         for value in data.values():
-            yield from _iter_video_renderers(value)
+            yield from _iter_renderers(value, key)
     elif isinstance(data, list):
         for item in data:
-            yield from _iter_video_renderers(item)
+            yield from _iter_renderers(item, key)
+
+
+def _community_comment_cursor(rows: object) -> str | None:
+    """Read a primary comment continuation without following reply cursors."""
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        token = _get_path(
+            row,
+            "continuationItemRenderer",
+            "continuationEndpoint",
+            "continuationCommand",
+            "token",
+        )
+        if isinstance(token, str) and token:
+            return token
+    return None
 
 
 def _continuation_token(data: object) -> str | None:
