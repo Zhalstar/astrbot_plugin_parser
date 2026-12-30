@@ -353,17 +353,17 @@ X/Twitter 文字、媒体和引用帖通过 FxTwitter 的线程接口免登录�
 
 ## YouTube
 
-YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及提取器提供的章节和字幕轨。字幕按需下载，视频下载时检查时长限制。部分视频需要 Cookie。
+YouTube 视频链接由 yt-dlp 解析，请求沿用 yt-dlp 的默认 `User-Agent`。结果保留视频、封面、时长及提取器提供的章节和字幕轨。字幕按需下载，视频下载时检查时长限制。部分视频需要 Cookie。
+
+要启用解析或配置 Cookie，请在插件页的「平台管理」中找到 `YouTube`。
+
+yt-dlp 请求成功结束后，插件保存服务端下发的 Cookie 更新，后续视频解析、下载和评论请求复用该会话。手动修改或清空配置中的 Cookie 会替换已保存的会话。YouTube 要求重新登录时，仍需提供有效的 Cookie。
+
+使用 yt-dlp 预览热门评论，支持普通视频和 Shorts，无需 YouTube Data API Key。`collection.max_comments` 控制采集的一级评论数，设为 `0` 时跳过。开启 `collection.fetch_comment_replies` 后补取楼中楼，每条一级评论请求最多 3 条回复。视频评论总数沿用视频元数据，评论关闭或采集失败时仍可解析视频。WebUI 可查看采集到的评论预览。
 
 支持按关键词搜索视频，每页最多 20 条，无需登录；搜索只返回视频结果，不含 Shorts、频道和播放列表。候选提供标题、作者、封面、时长、播放量和摘要，选中后按视频链接解析。 播放量支持万、亿和 K/M/B 等缩写；合作视频保留作者显示名称，仅在该名称对应单一频道时附带频道链接。
 
 实现见 [youtube.py](core/parsers/youtube.py)。测试见 [解析](tests/parsers/test_youtube.py) 和 [搜索](tests/parsers/test_youtube_search.py)。
-
-## Metube
-
-启用后接管 YouTube 解析入口并保留可用的视频元数据，包括章节与字幕轨。加载时先检查时长和预估大小，再通过独立 MeTube 服务提交任务、轮询并取回文件。超限仍返回视频条目。该解析器只支持链接解析。
-
-实现见 [metube.py](core/parsers/metube.py)。测试见 [解析](tests/parsers/test_metube.py)。
 
 ## V2EX
 

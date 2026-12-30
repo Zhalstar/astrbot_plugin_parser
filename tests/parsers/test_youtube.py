@@ -1,8 +1,10 @@
 """Test YouTube media selection."""
 
-from unittest.mock import AsyncMock
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from yt_dlp.utils import DownloadError
 
 from data.plugins.astrbot_plugin_parser.core.downloaders import AiohttpDownloader
 from data.plugins.astrbot_plugin_parser.core.downloaders.ytdlp import (
@@ -69,6 +71,7 @@ async def test_video_metadata_is_preserved_regardless_of_download_limit(
         thumbnail=cover,
         description="Original description",
         channel_id="UCsample",
+        id="abcdefghijk",
         width=width,
         height=height,
         url=direct_url,
@@ -155,8 +158,124 @@ async def test_video_metadata_is_preserved_regardless_of_download_limit(
     ).read_bytes().splitlines() == [b"WEBVTT"]
     fetch_subtitle.assert_awaited_once_with(manual)
     ytdlp_downloader.extract_info.assert_awaited_once()
+    ytdlp_downloader.extract_raw.assert_not_awaited()
     if duration > parser.cfg.max_duration:
         with pytest.raises(DurationLimitException):
             await video.source.get_path()
     else:
         ytdlp_downloader.download.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "with_replies", "status"),
+    [
+        pytest.param(
+            "https://www.youtube.com/shorts/abcdefghijk", True, "ok", id="with-replies"
+        ),
+        pytest.param("https://youtu.be/abcdefghijk", False, "ok", id="without-replies"),
+        pytest.param(
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            False,
+            "failed",
+            id="extractor-failure",
+        ),
+        pytest.param(
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            False,
+            "closed",
+            id="comments-disabled",
+        ),
+    ],
+)
+async def test_video_comment_preview(
+    url, with_replies, status, make_parser_config, monkeypatch
+):
+    parser = YouTubeParser(make_parser_config("youtube"))
+    monkeypatch.setattr(parser, "_fetch_author_info", AsyncMock(return_value=None))
+    parser.cfg.collection.max_comments = 2
+    parser.cfg.collection.fetch_comment_replies = with_replies
+
+    meta = {
+        "id": "abcdefghijk",
+        "title": "Video title",
+        "channel": "Video channel",
+        "uploader": "channel",
+        "channel_id": "UCchannel",
+        "duration": 35,
+        "timestamp": 1700000000,
+        "description": "Description",
+        "thumbnail": "",
+        "comment_count": 50,
+    }
+    rows = [
+        {
+            "id": "one",
+            "parent": "root",
+            "text": "First",
+            "author": "Alice",
+            "like_count": 7,
+        },
+        {"id": "two", "parent": "root", "text": "Second", "author": "Bob"},
+    ]
+    if with_replies:
+        rows.insert(
+            1, {"id": "reply", "parent": "one", "text": "Reply", "author": "Carol"}
+        )
+    preview = Mock(return_value={"comments": rows, "comment_count": len(rows)})
+    if status == "failed":
+        preview.side_effect = DownloadError("Comment extraction failed")
+    elif status == "closed":
+        preview.return_value = {"comments": None, "comment_count": None}
+
+    def client(options):
+        extract_info = (
+            preview if options.get("getcomments") else Mock(return_value=meta)
+        )
+        return nullcontext(Mock(extract_info=extract_info))
+
+    create_client = Mock(side_effect=client)
+    monkeypatch.setattr(parser.ytdlp, "client", create_client)
+    try:
+        post = await parser.parse(*parser.search_url(url))
+    finally:
+        await parser.close_session()
+
+    for call in create_client.call_args_list:
+        assert "User-Agent" not in call.args[0]["http_headers"]
+    preview.assert_called_once_with(
+        "https://www.youtube.com/watch?v=abcdefghijk", download=False
+    )
+    comment_options = create_client.call_args.args[0]
+    assert comment_options["extractor_args"]["youtube"] == {
+        "comment_sort": ["top"],
+        "max_comments": ["8,2,6,3,2" if with_replies else "2,2,0,0,1"],
+    }
+    assert post.title == "Video title"
+    assert post.comment_count == 50
+    assert post.comment_thread is not None
+    assert len(contents_of_type(post, VideoContent)) == 1
+    if status != "ok":
+        assert post.comments == []
+        assert post.comment_thread.state == (
+            "retry_first" if status == "failed" else "end"
+        )
+        return
+
+    first, second = post.comments
+    assert post.comment_thread.state == "preview_only"
+    assert (first.text, first.author, first.like_count, second.text) == (
+        "First",
+        "Alice",
+        7,
+        "Second",
+    )
+    if with_replies:
+        (reply,) = first.replies
+        assert (reply.text, reply.reply_id, reply.reply_name) == (
+            "Reply",
+            "one",
+            "Alice",
+        )
+    else:
+        assert first.replies == ()

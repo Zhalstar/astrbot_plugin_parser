@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from contextlib import aclosing
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from astrbot.core.config.astrbot_config import AstrBotConfig
+from data.plugins.astrbot_plugin_parser.core import config as parser_config
 from data.plugins.astrbot_plugin_parser.core.cache import Page
 from data.plugins.astrbot_plugin_parser.core.config import (
     ConfigNode,
@@ -25,7 +27,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     TextContent,
 )
 from data.plugins.astrbot_plugin_parser.core.models.login import LoginCredential
-from data.plugins.astrbot_plugin_parser.core.parsers import BaseParser
+from data.plugins.astrbot_plugin_parser.core.parsers import BaseParser, YouTubeParser
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
 from data.plugins.astrbot_plugin_parser.core.utils import debounce
 
@@ -197,6 +199,39 @@ async def test_login_persists_cookie_in_astrbot_config(make_parser_config, tmp_p
     ConfigNode.__init__(reopened, AstrBotConfig(path, default_config=defaults))
     reopened.parser = ParserConfig(reopened.parsers_template)
     assert reopened.get_cookies("bilibili") == "SESSDATA=new"
+
+
+@pytest.mark.asyncio
+async def test_legacy_metube_entry_is_removed_on_load(
+    monkeypatch, plugin_dir, tmp_path
+):
+    schema = json.loads(
+        (plugin_dir / "_conf_schema.json").read_text(encoding="utf-8-sig")
+    )
+    youtube = {"__template_key": "youtube", "enable": True, "cookies": "PREF=sample"}
+    entries = [
+        youtube,
+        {"__template_key": "metube", "enable": True},
+        {"template": "metube"},
+    ]
+    path = tmp_path / "parser_config.json"
+    path.write_text(json.dumps({"parsers_template": entries}), encoding="utf-8")
+    monkeypatch.setattr(parser_config, "get_astrbot_plugin_data_path", lambda: tmp_path)
+    stored = AstrBotConfig(str(path), schema=schema)
+
+    config = PluginConfig(stored, SimpleNamespace(get_config=lambda: {}))
+    assert config.parser.platforms() == ["youtube"]
+    assert json.loads(path.read_text(encoding="utf-8-sig"))["parsers_template"] == [
+        youtube
+    ]
+
+    service = ParserService(config)
+    try:
+        await service.initialize()
+        assert isinstance(service.get_parser("youtube"), YouTubeParser)
+        assert service.get_parser("metube") is None
+    finally:
+        await service.terminate()
 
 
 @pytest.mark.asyncio

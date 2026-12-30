@@ -1,19 +1,32 @@
 import re
+from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import replace
 from decimal import Decimal
 from typing import ClassVar
 
 import msgspec
 from aiohttp import ClientError
-from astrbot.api import logger
 from msgspec import Struct
 
+from astrbot.api import logger
+
+from ..cache import Page, PagePosition
 from ..config import PluginConfig
 from ..constants import COMMON_HEADER
 from ..downloaders import AiohttpDownloader, YtDlpDownloader
 from ..downloaders.ytdlp import read_subtitle_tracks
 from ..exception import ParseException
-from ..models import Author, ImageContent, Post, VideoContent
+from ..models import (
+    Author,
+    Comment,
+    CommentThread,
+    ImageContent,
+    Post,
+    TextContent,
+    VideoContent,
+)
+from ..utils.comments import parse_comment_id
 from ..utils.cookie import CookieJar
 from ..utils.counts import parse_count
 from ..utils.time import parse_duration
@@ -53,6 +66,7 @@ _INNERTUBE_CONTEXT = {
 _VIDEO_FILTER = "EgIQAQ%3D%3D"
 _THUMBNAIL_HOSTS = ("ytimg.com", "ggpht.com", "googleusercontent.com")
 _VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+_COMMENT_VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 _CHANNEL_ID_PATTERN = re.compile(r"[\w-]+", re.ASCII)
 _VIEW_COUNT_PATTERN = re.compile(
     r"(?:(?:收看|觀看)次數\s*[：:]\s*)?"
@@ -72,9 +86,9 @@ _VIEW_COUNT_UNITS = {
 
 
 class YouTubeParser(BaseParser):
-    """油管解析器"""
+    """YouTube 视频解析器。"""
 
-    platform: ClassVar[Platform] = Platform(name="youtube", display_name="油管")
+    platform: ClassVar[Platform] = Platform(name="youtube", display_name="YouTube")
     BASE_URL: ClassVar[str] = "https://www.youtube.com"
 
     def __init__(self, config: PluginConfig):
@@ -96,7 +110,120 @@ class YouTubeParser(BaseParser):
         )
         self._resources.push_async_callback(self.subtitle_downloader.close)
         self.ytdlp = YtDlpDownloader(
-            config, headers=self.headers, proxy=self.proxy or None
+            config,
+            headers={"Referer": self.headers["Referer"]},
+            proxy=self.proxy or None,
+            cookie_session=self.cookiejar.persistent_session,
+        )
+
+    async def get_comment_page(
+        self, thread: CommentThread, position: PagePosition | None
+    ) -> Page[Comment]:
+        """Read a bounded preview of a video's top comments.
+
+        Args:
+            thread: YouTube video whose comments should be read.
+            position: None for the preview request.
+
+        Returns:
+            Comments and replies in the order provided by the extractor.
+
+        Raises:
+            ParseException: The request is invalid or comment extraction failed.
+        """
+        if (
+            thread.kind != "video"
+            or position is not None
+            or not _COMMENT_VIDEO_ID_PATTERN.fullmatch(thread.source_id)
+        ):
+            raise ParseException("Invalid YouTube comment preview request")
+
+        limit = self.cfg.collection.max_comments
+        if limit <= 0:
+            return Page(())
+
+        replies_per_thread = 3 if self.cfg.collection.fetch_comment_replies else 0
+        replies_limit = limit * replies_per_thread
+        limits = (
+            f"{limit + replies_limit},{limit},{replies_limit},"
+            f"{replies_per_thread},{2 if replies_per_thread else 1}"
+        )
+        try:
+            raw = await self.ytdlp.extract_raw(
+                f"{self.BASE_URL}/watch?v={thread.source_id}",
+                node=True,
+                get_comments=True,
+                extractor_args={
+                    "youtube": {"comment_sort": ["top"], "max_comments": [limits]}
+                },
+            )
+        except Exception as exc:
+            logger.debug(
+                "[parser] YouTube comment extraction failed (%s)", type(exc).__name__
+            )
+            raise ParseException("YouTube comment extraction failed") from exc
+
+        if raw is None or "comments" not in raw:
+            raise ParseException("YouTube comment extraction returned no result")
+        rows = raw["comments"]
+        if rows is None:
+            return Page(())
+        if not isinstance(rows, list):
+            raise ParseException("YouTube comment extraction returned invalid comments")
+
+        roots = []
+        replies: dict[str, list[Comment]] = defaultdict(list)
+        seen: set[str] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            comment_id = parse_comment_id(row.get("id"))
+            text = row.get("text")
+            if (
+                not comment_id
+                or comment_id in seen
+                or not isinstance(text, str)
+                or not text.strip()
+            ):
+                continue
+            seen.add(comment_id)
+
+            author = row.get("author")
+            avatar = row.get("author_thumbnail")
+            parent = row.get("parent")
+            parent_id = parse_comment_id(parent) if parent != "root" else None
+            comment = Comment(
+                author=author if isinstance(author, str) else "",
+                avatar=self.downloader.download(avatar, default_suffix=".jpg")
+                if isinstance(avatar, str)
+                and is_trusted_https_url(avatar, _THUMBNAIL_HOSTS)
+                else None,
+                contents=(TextContent(text),),
+                source_id=comment_id,
+                reply_id=parent_id,
+                timestamp=parse_count(row.get("timestamp")),
+                like_count=parse_count(row.get("like_count")),
+                pinned=row.get("is_pinned") is True,
+                author_liked=row.get("is_favorited") is True,
+            )
+            if parent_id:
+                replies[parent_id].append(comment)
+            else:
+                roots.append((comment_id, comment))
+
+        # yt-dlp reports the size of this sample as comment_count. Keep the post's total.
+        return Page(
+            tuple(
+                replace(
+                    comment,
+                    replies=tuple(
+                        replace(reply, reply_name=comment.author)
+                        for reply in replies.get(comment_id, ())
+                    ),
+                )
+                for comment_id, comment in roots
+            ),
+            first_page_only=bool(roots),
         )
 
     @handle("youtu", r"youtu\.be/[A-Za-z\d\._\?%&\+\-=/#]+")
@@ -110,14 +237,11 @@ class YouTubeParser(BaseParser):
     async def parse_video(self, searched: re.Match[str]):
         url = searched.group(0)
 
-        video_info = await self.ytdlp.extract_info(
-            url, cookiefile=self.cookiejar.cookie_file, format=_VIDEO_FORMAT, node=True
-        )
+        video_info = await self.ytdlp.extract_info(url, format=_VIDEO_FORMAT, node=True)
         author = await self._fetch_author_info(video_info.channel_id)
 
         video = self.ytdlp.download(
             url,
-            cookiefile=self.cookiejar.cookie_file,
             format=_VIDEO_FORMAT,
             node=True,
         )
@@ -127,6 +251,11 @@ class YouTubeParser(BaseParser):
             (width, height)
             if width is not None and height is not None and min(width, height) > 0
             else None
+        )
+        comments, _, comment_thread = (
+            await self._initial_comments("video", video_info.id)
+            if video_info.id
+            else ([], None, None)
         )
 
         return Post(
@@ -157,6 +286,8 @@ class YouTubeParser(BaseParser):
             duration=video_info.duration,
             view_count=video_info.view_count,
             comment_count=video_info.comment_count,
+            comments=comments,
+            comment_thread=comment_thread,
             tags=video_info.tags,
             like_count=video_info.like_count,
             timestamp=video_info.timestamp,

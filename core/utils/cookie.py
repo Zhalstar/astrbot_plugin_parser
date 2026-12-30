@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from hashlib import sha256
 from http import cookiejar
 from http.cookies import SimpleCookie
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
 from astrbot.api import logger
@@ -180,6 +183,89 @@ class CookieJar:
         if not self._cookie_file.is_file():
             self._save_to_file()
         return self._cookie_file
+
+    @contextmanager
+    def persistent_session(self) -> Iterator[Path | None]:
+        """Open a writable cookie snapshot and save updates after a successful request.
+
+        Each snapshot has its own file. Updates are combined with newer snapshots
+        of the same configured credential before replacing the saved session.
+
+        Yields:
+            A temporary Netscape cookie file, or None without a configured session.
+        """
+        self._sync_config()
+        configured = self._raw_cookies or ""
+        session_file = self._cookie_file.with_suffix(".session.txt")
+        marker = f"# Source: {sha256(configured.encode('utf-8')).hexdigest()}\n"
+        original = self._read_session(session_file, marker)
+        if not configured:
+            yield None
+            return
+        if original is None:
+            seed = self.cookie_file
+            if seed is None:
+                yield None
+                return
+            original = seed.read_text(encoding="utf-8")
+
+        with TemporaryDirectory(dir=session_file.parent) as directory:
+            working = Path(directory) / "cookies.txt"
+            working.touch(mode=0o600)
+            working.write_text(original, encoding="utf-8")
+            yield working
+
+            if self._config.get_cookies(self._platform) != configured:
+                return
+            try:
+                updated = working.read_text(encoding="utf-8")
+                if updated == original or not updated.startswith(
+                    "# Netscape HTTP Cookie File"
+                ):
+                    return
+                latest = self._read_session(session_file, marker)
+                if latest is not None and latest != original:
+                    before = self._cookie_records(original)
+                    after = self._cookie_records(updated)
+                    latest_records = self._cookie_records(latest)
+                    merged = latest_records.copy()
+                    for key in dict.fromkeys((*before, *after)):
+                        if before.get(key) == after.get(key) or merged.get(
+                            key
+                        ) != before.get(key):
+                            continue
+                        if key in after:
+                            merged[key] = after[key]
+                        else:
+                            del merged[key]
+                    if merged == latest_records:
+                        return
+                    updated = "\n".join(
+                        ("# Netscape HTTP Cookie File", *merged.values(), "")
+                    )
+                working.write_text(marker + updated, encoding="utf-8")
+                working.replace(session_file)
+            except (OSError, UnicodeError):
+                logger.warning("Could not save the %s cookie session", self._platform)
+
+    def _read_session(self, path: Path, marker: str) -> str | None:
+        try:
+            contents = path.read_text(encoding="utf-8")
+            if contents.startswith(marker):
+                return contents[len(marker) :]
+            path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeError):
+            logger.warning("Could not read the %s cookie session", self._platform)
+        return None
+
+    def _cookie_records(self, contents: str) -> dict[tuple[str, str, str], str]:
+        records = {}
+        for line in contents.splitlines():
+            if cookie := self._parse_netscape_cookie_line(line):
+                records[cookie.domain, cookie.path, cookie.name] = line
+        return records
 
     def get(
         self, path: str = "/", secure: bool = True, domain: str | None = None

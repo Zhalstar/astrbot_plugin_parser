@@ -575,16 +575,12 @@ desc = "解析 X 帖子中的 GIF 动图。"
 url = "https://x.com/guan0724cn/status/2133765318459965864"
 
 [youtube.video]
-desc = "油管测试视频"
+desc = "YouTube 测试视频"
 url = "https://youtu.be/wH65b_4kTHA"
 
-[metube.video]
-desc = "解析 YouTube 短链接并验证视频时长限制。"
-url = "https://youtu.be/EKkzbbLYPuI"
-
-[metube.youtube_watch]
-desc = "识别 youtube.com/watch 链接。"
-url = "https://www.youtube.com/watch?v=EKkzbbLYPuI"
+[youtube.watch]
+desc = "解析 YouTube 标准观看页链接。"
+url = "https://www.youtube.com/watch?v=DVt13wPJqmw"
 
 [v2ex.topic]
 desc = "V2EX 公开主题。"

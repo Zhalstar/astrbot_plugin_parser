@@ -29,7 +29,7 @@ flowchart TB
     Parser["解析层<br/>BaseParser 与各平台实现"]
     Sender["发送器<br/>MessageSender"]
     Renderer["渲染器<br/>帖子信息卡与搜索候选图"]
-    Downloader["下载器<br/>HTTP、yt-dlp、MeTube"]
+    Downloader["下载器<br/>HTTP、yt-dlp"]
     Files["AstrBot 文件服务<br/>预览令牌"]
 
     subgraph Shared["共享层"]
@@ -102,7 +102,7 @@ astrbot_plugin_parser/
 │   │   ├── <platform>.py           # 逻辑较少的平台解析器
 │   │   ├── bilibili/               # 多模块平台解析器示例
 │   │   └── zhihu/                  # 多模块平台解析器示例
-│   ├── downloaders/                # HTTP、yt-dlp、MeTube 等下载实现
+│   ├── downloaders/                # HTTP、yt-dlp 等下载实现
 │   └── utils/                      # Cookie、重定向、限流等共用工具
 ├── views/parser/                   # WebUI 页面、样式和 JavaScript
 ├── resources/                      # 字体、图片和平台图标
@@ -343,7 +343,7 @@ async with self.session.get(url, headers=headers) as response:
 
 - 下载器专属用例放在 `tests/downloaders/test_<模块名>.py`。直链缓存和备用地址等共用行为在 `test_common.py` 中对各 HTTP 下载器运行同一组用例。 [下载器测试](tests/downloaders/)
 
-- 需要使用 HTTPX 时，可从 `core.downloaders` 导入 `HttpxDownloader` 下载 HTTP(S) 直链。媒体直链需要浏览器指纹时，可使用 `CurlCffiDownloader`，并通过 `impersonate` 选择浏览器，默认值为 `"chrome"`。通过 MeTube 服务下载时，使用 `MetubeDownloader` 提交任务并取回文件。独立下载器都要注册 `close` 回调。 [HTTPX 下载器](core/downloaders/httpx.py) · [curl_cffi 下载器](core/downloaders/curl_cffi.py) · [MeTube 下载器](core/downloaders/metube.py)
+- 需要使用 HTTPX 时，可从 `core.downloaders` 导入 `HttpxDownloader` 下载 HTTP(S) 直链。媒体直链需要浏览器指纹时，可使用 `CurlCffiDownloader`，并通过 `impersonate` 选择浏览器，默认值为 `"chrome"`。独立下载器都要注册 `close` 回调。 [HTTPX 下载器](core/downloaders/httpx.py) · [curl_cffi 下载器](core/downloaders/curl_cffi.py)
 
 - 媒体组件的 `size` 记录解析阶段已知的文件大小，未知时为 `0`。下载完成后，可从 `MediaUpdate.size_bytes` 读取本地文件的实际大小。 [内容模型](core/models/content.py) · [加载结果](core/models/media.py)
 

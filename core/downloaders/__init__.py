@@ -4,7 +4,6 @@ from .aiohttp import AiohttpDownloader
 from .base import BaseDownloader
 from .curl_cffi import CurlCffiDownloader
 from .httpx import HttpxDownloader
-from .metube import MetubeDownloader
 from .ytdlp import YtDlpDownloader
 
 __all__ = [
@@ -12,6 +11,5 @@ __all__ = [
     "BaseDownloader",
     "CurlCffiDownloader",
     "HttpxDownloader",
-    "MetubeDownloader",
     "YtDlpDownloader",
 ]

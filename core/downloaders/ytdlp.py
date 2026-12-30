@@ -3,7 +3,8 @@
 import asyncio
 from asyncio import to_thread
 from collections import OrderedDict
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
 from gc import collect
 from io import StringIO
 from pathlib import Path
@@ -62,6 +63,7 @@ class YtDlpVideoInfo(Struct):
     url: str = ""
     size: int = 0
     webpage_url: str | None = None
+    id: str | None = None
     view_count: int | None = None
     comment_count: int | None = None
     tags: tuple[str, ...] = ()
@@ -168,6 +170,7 @@ class YtDlpDownloader(BaseDownloader):
         config: Plugin configuration.
         headers: Default request headers, copied at construction.
         proxy: Proxy URL for yt-dlp, or None to connect directly.
+        cookie_session: Optional provider of a writable cookie snapshot for each request.
     """
 
     def __init__(
@@ -176,27 +179,32 @@ class YtDlpDownloader(BaseDownloader):
         *,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
+        cookie_session: Callable[[], AbstractContextManager[Path | None]] | None = None,
     ) -> None:
         self.cfg = config
         self.temp_dir = self.cfg.temp_dir
         self.default_headers = (COMMON_HEADER if headers is None else headers).copy()
         # An empty proxy disables yt-dlp's automatic proxy discovery.
         self.proxy = proxy or ""
+        self._cookie_session = cookie_session
         self.info_cache: OrderedDict[tuple[str, str | None, bool], YtDlpVideoInfo] = (
             OrderedDict()
         )
 
     @staticmethod
-    def client(opts: dict[str, Any]) -> yt_dlp.YoutubeDL:
+    def client(
+        opts: dict[str, Any], *, copy_cookiefile: bool = True
+    ) -> yt_dlp.YoutubeDL:
         """Create a yt-dlp client for a single operation.
 
         Args:
             opts: yt-dlp options for the operation.
+            copy_cookiefile: Keep writes away from a caller-supplied cookie file.
 
         Returns:
             A client to use as a context manager.
         """
-        if cookiefile := opts.get("cookiefile"):
+        if copy_cookiefile and (cookiefile := opts.get("cookiefile")):
             opts = opts.copy()
             try:
                 # yt-dlp saves its session cookies when the client closes.
@@ -206,6 +214,22 @@ class YtDlpDownloader(BaseDownloader):
             else:
                 opts["cookiefile"] = StringIO(contents)
         return yt_dlp.YoutubeDL(opts)  # pyright: ignore[reportArgumentType]
+
+    @contextmanager
+    def _client(self, opts: dict[str, Any]) -> Iterator[yt_dlp.YoutubeDL]:
+        if self._cookie_session is None or "cookiefile" in opts:
+            with self.client(opts) as ydl:
+                yield ydl
+            return
+
+        with self._cookie_session() as cookiefile:
+            if cookiefile is None:
+                with self.client(opts) as ydl:
+                    yield ydl
+            else:
+                options = {**opts, "cookiefile": str(cookiefile)}
+                with self.client(options, copy_cookiefile=False) as ydl:
+                    yield ydl
 
     async def extract_info(
         self,
@@ -229,7 +253,7 @@ class YtDlpDownloader(BaseDownloader):
             opts["format"] = format
         if node:
             opts["js_runtimes"] = {"node": {}}
-        with self.client(opts) as ydl:
+        with self._client(opts) as ydl:
             raw = await to_thread(ydl.extract_info, url, download=False)
             if not raw:
                 raise ParseException("获取视频信息失败")
@@ -285,6 +309,8 @@ class YtDlpDownloader(BaseDownloader):
         format: str | None = None,
         node: bool = False,
         no_warnings: bool = False,
+        get_comments: bool = False,
+        extractor_args: dict[str, dict[str, list[str]]] | None = None,
     ) -> dict[str, Any] | None:
         """Extract the original yt-dlp metadata for platform-specific processing.
 
@@ -295,6 +321,8 @@ class YtDlpDownloader(BaseDownloader):
             format: Optional yt-dlp format selector.
             node: Enable the Node.js runtime.
             no_warnings: Suppress yt-dlp warning output.
+            get_comments: Fetch comments alongside metadata, even without media formats.
+            extractor_args: Options passed to the selected yt-dlp extractor.
 
         Returns:
             The extracted metadata, or None if no mapping was returned.
@@ -313,8 +341,16 @@ class YtDlpDownloader(BaseDownloader):
             opts["js_runtimes"] = {"node": {}}
         if no_warnings:
             opts["no_warnings"] = True
+        if get_comments:
+            opts.update(
+                getcomments=True,
+                ignore_no_formats_error=True,
+                socket_timeout=self.cfg.network.common_timeout,
+            )
+        if extractor_args:
+            opts["extractor_args"] = extractor_args
 
-        with self.client(opts) as ydl:
+        with self._client(opts) as ydl:
             raw = await to_thread(ydl.extract_info, url, download=False)
         return dict(raw) if isinstance(raw, dict) else None
 
@@ -429,7 +465,7 @@ class YtDlpDownloader(BaseDownloader):
     ) -> None:
         with TemporaryDirectory(dir=self.temp_dir) as directory:
             template = Path(directory) / "video.%(ext)s"
-            with self.client({**options, "outtmpl": str(template)}) as ydl:
+            with self._client({**options, "outtmpl": str(template)}) as ydl:
                 worker = asyncio.create_task(to_thread(ydl.download, [url]))
                 try:
                     await asyncio.shield(worker)

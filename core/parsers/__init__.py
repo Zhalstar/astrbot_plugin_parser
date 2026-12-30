@@ -17,7 +17,6 @@ from .instagram import InstagramParser
 from .kuaishou import KuaiShouParser
 from .linuxdo import LinuxDoParser
 from .lofter import LofterParser
-from .metube import MetubeParser
 from .miyoushe import MiyousheParser
 from .nga import NGAParser
 from .pixiv import PixivParser
@@ -65,7 +64,6 @@ __all__ = [
     "YouTubeParser",
     "ZhihuParser",
     "ShipinhaoParser",
-    "MetubeParser",
     "MiyousheParser",
     "WeishiParser",
     "SteamParser",
