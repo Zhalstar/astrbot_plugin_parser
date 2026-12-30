@@ -31,7 +31,7 @@ from .base import BaseParser, handle
 
 _MEDIA_DOMAINS = ("v2ex.co", "v2ex.com", "imgur.com")
 _FLOOR_REFERENCE = compile(
-    r"^\s*@(?P<name>[a-zA-Z0-9_-]+)\s+#(?P<floor>[1-9][0-9]{0,8})\b"
+    r"^\s*@(?P<name>[a-zA-Z0-9_-]+)\s+#(?P<floor>[1-9][0-9]{0,8})(?a:\b)"
 )
 
 

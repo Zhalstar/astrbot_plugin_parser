@@ -88,7 +88,7 @@ async def test_v2ex_keeps_all_public_replies_in_source_order(
                     {
                         "id": 12345,
                         "title": "Topic",
-                        "replies": 3,
+                        "replies": 7,
                         "last_modified": 1_700_000_001,
                         "member": {
                             "id": 5,
@@ -132,7 +132,7 @@ async def test_v2ex_keeps_all_public_replies_in_source_order(
 
     result = await parser.parse(*parser.search_url("https://www.v2ex.com/t/12345"))
 
-    assert result.comment_count == 3
+    assert result.comment_count == 7
     assert result.comment_thread.state == "end"
     assert result.updated_at == 1_700_000_001
     assert result.author.avatar is not None
@@ -162,8 +162,9 @@ async def test_v2ex_keeps_all_public_replies_in_source_order(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", [" Thanks", "谢谢"])
 async def test_v2ex_links_explicit_reply_to_matching_earlier_floor(
-    make_parser, http, body_response
+    make_parser, http, body_response, suffix
 ):
     parser = make_parser(V2EXParser)
     parser.cfg.collection.max_comments = 5
@@ -176,7 +177,7 @@ async def test_v2ex_links_explicit_reply_to_matching_earlier_floor(
                     {"id": 20, "member": {"username": "Alice"}, "content": "Original"},
                     {
                         "id": 30,
-                        "content_rendered": '<p>@<a href="/member/Alice">Alice</a> #2 Thanks</p>',
+                        "content_rendered": f'<p>@<a href="/member/Alice">Alice</a> #2{suffix}</p>',
                     },
                     {"id": 40, "content": "@wrong #2 Thanks"},
                     {"id": 50, "content": "@Alice Thanks"},
