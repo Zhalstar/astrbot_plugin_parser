@@ -17,6 +17,8 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_temp_path,
 )
 
+from .constants import COOKIE_FILE_SUFFIX, COOKIE_SESSION_FILE_SUFFIX
+
 
 class ConfigNode:
     _SCHEMA_CACHE: dict[type, dict[str, type]] = {}
@@ -302,6 +304,12 @@ class PluginConfig(ConfigNode):
         except OSError:
             item.cookies = previous
             raise
+        if (previous or "") != cookies:
+            for suffix in (COOKIE_FILE_SUFFIX, COOKIE_SESSION_FILE_SUFFIX):
+                try:
+                    (self.cookie_dir / f"{platform}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove a saved %s cookie file", platform)
         return True
 
     def add_blacklist(self, umo: str):

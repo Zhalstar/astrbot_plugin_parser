@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from astrbot.api import logger
 
 from ..config import ParserItem, PluginConfig
+from ..constants import COOKIE_FILE_SUFFIX, COOKIE_SESSION_FILE_SUFFIX
 
 
 @dataclass(slots=True)
@@ -119,7 +120,7 @@ class CookieJar:
 
         self._config = config
         self._platform = parser_cfg.name
-        self._cookie_file = config.cookie_dir / f"{self._platform}_cookies.txt"
+        self._cookie_file = config.cookie_dir / f"{self._platform}{COOKIE_FILE_SUFFIX}"
         self._cookies: list[Cookie] = []
         self._raw_cookies: str | None = None
         self._sync_config()
@@ -196,7 +197,9 @@ class CookieJar:
         """
         self._sync_config()
         configured = self._raw_cookies or ""
-        session_file = self._cookie_file.with_suffix(".session.txt")
+        session_file = self._cookie_file.with_name(
+            f"{self._platform}{COOKIE_SESSION_FILE_SUFFIX}"
+        )
         marker = f"# Source: {sha256(configured.encode('utf-8')).hexdigest()}\n"
         original = self._read_session(session_file, marker)
         if not configured:

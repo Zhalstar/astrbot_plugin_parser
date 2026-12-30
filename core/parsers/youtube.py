@@ -154,7 +154,10 @@ class YouTubeParser(BaseParser):
                 node=True,
                 get_comments=True,
                 extractor_args={
-                    "youtube": {"comment_sort": ["top"], "max_comments": [limits]}
+                    "youtube": {
+                        "comment_sort": ["top"],
+                        "max_comments": limits.split(","),
+                    }
                 },
             )
         except Exception as exc:

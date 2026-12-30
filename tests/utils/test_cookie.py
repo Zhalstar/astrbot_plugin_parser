@@ -144,7 +144,13 @@ def test_manual_cookie_replacement_discards_outstanding_session(make_parser_conf
                 == "SID=renewed"
             )
     assert config.get_cookies("youtube") == "SID=manual"
+    seed_file = jar.cookie_file
+    assert seed_file is not None and seed_file.is_file()
+    session_file = seed_file.with_suffix(".session.txt")
+    assert session_file.is_file()
 
     config.set_cookies("youtube", "")
+    assert not seed_file.exists()
+    assert not session_file.exists()
     with jar.persistent_session() as path:
         assert path is None

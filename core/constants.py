@@ -2,6 +2,9 @@
 
 from typing import Final
 
+COOKIE_FILE_SUFFIX: Final[str] = "_cookies.txt"
+COOKIE_SESSION_FILE_SUFFIX: Final[str] = "_cookies.session.txt"
+
 COMMON_HEADER: Final[dict[str, str]] = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) "

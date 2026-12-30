@@ -249,7 +249,9 @@ async def test_video_comment_preview(
     comment_options = create_client.call_args.args[0]
     assert comment_options["extractor_args"]["youtube"] == {
         "comment_sort": ["top"],
-        "max_comments": ["8,2,6,3,2" if with_replies else "2,2,0,0,1"],
+        "max_comments": ["8", "2", "6", "3", "2"]
+        if with_replies
+        else ["2", "2", "0", "0", "1"],
     }
     assert post.title == "Video title"
     assert post.comment_count == 50
