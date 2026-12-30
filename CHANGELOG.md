@@ -1,5 +1,6 @@
 ## 未发布
 
+- V2EX 公开主题支持通过 V1 接口免登录解析图文评论、主帖作者和评论者头像。评论中可核对的 `@用户名 #楼层` 保留回复关系。评论接口不可用时仍返回主帖。
 - GitLab.com 支持公开 Merge Request，以及公开 Issue 和 Merge Request 的图文正文、评论分页与讨论串回复。Merge Request 可展示审批人数和行内评论。
 - GitHub 支持解析公开 Issue、Pull Request 和 Discussions 的图文正文与评论区。正文和评论图片按阅读顺序提取；Pull Request 额外采集审查结论、行内代码审查评论和楼中楼回复；Issue 与 Pull Request 评论支持继续翻页，Discussions 读取页面已加载评论。匿名 API 限流或不可用时，Issue 与 Pull Request 自动回退到公开页面解析。
 - Gitee 支持公开 Pull Request，以及公开 Issue 和 Pull Request 的图文正文和评论分页。Pull Request 同时显示普通评论、行内评论和审查通过人数。详情 API 限流时自动回退到公开网页。
