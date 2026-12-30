@@ -99,6 +99,10 @@ async def test_post_preserves_inline_image_order(
     request = http.get.call_args.kwargs
     assert request["params"]["link_id"] == post_id
     assert request["params"]["device_id"] == "test-device"
+    assert request["params"]["web_version"] == "3.0"
+    assert request["params"]["x_client_version"] == ""
+    assert request["params"]["owner_only"] == "0"
+    assert request["params"]["limit"] == 20
     assert request["cookies"] == {"x_xhh_tokenid": "Btest-device"}
     http.post.assert_not_called()
 

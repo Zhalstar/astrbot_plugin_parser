@@ -43,6 +43,7 @@ SEARCH_COMMANDS = {
     "小红书搜索": "xiaohongshu",
     "A站搜索": "acfun",
     "快手搜索": "kuaishou",
+    "小黑盒搜索": "xiaoheihe",
     "微博搜索": "weibo",
     "Pixiv搜索": "pixiv",
     "老福特搜索": "lofter",

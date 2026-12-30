@@ -4,6 +4,7 @@
 - YouTube 支持解析公开社区帖的正文、图片和一级评论，多图按原顺序组成图集，WebUI 可翻页查看更多评论。
 - YouTube 支持热门评论和楼中楼预览、自动保存 Cookie 更新，并修复部分视频解析失败。移除 MeTube 解析器和下载器。
 - 小红书登录后支持在聊天和 WebUI 按关键词搜索图文和视频笔记，支持翻页，选中后解析笔记详情。
+- 小黑盒支持在聊天和 WebUI 按关键词搜索社区帖子和游戏，无需预先登录，可翻页并选中结果解析详情。
 - V2EX 公开主题支持通过 V1 接口免登录解析图文评论、主帖作者和评论者头像。评论中可核对的 `@用户名 #楼层` 保留回复关系。评论接口不可用时仍返回主帖。
 - GitLab.com 支持公开 Merge Request，以及公开 Issue 和 Merge Request 的图文正文、评论分页与讨论串回复。Merge Request 可展示审批人数和行内评论。
 - GitHub 支持解析公开 Issue、Pull Request 和 Discussions 的图文正文与评论区。正文和评论图片按阅读顺序提取；Pull Request 额外采集审查结论、行内代码审查评论和楼中楼回复；Issue 与 Pull Request 评论支持继续翻页，Discussions 读取页面已加载评论。匿名 API 限流或不可用时，Issue 与 Pull Request 自动回退到公开页面解析。

@@ -230,6 +230,7 @@ async def test_numbered_selection_expires_without_recalling_menu(chat_search):
         ("老福特搜索", "lofter"),
         ("小红书搜索", "xiaohongshu"),
         ("贴吧搜索", "tieba"),
+        ("小黑盒搜索", "xiaoheihe"),
         ("YouTube搜索", "youtube"),
         ("youtube搜索", "youtube"),
         ("V2EX搜索", "v2ex"),

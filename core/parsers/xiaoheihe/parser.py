@@ -34,7 +34,7 @@ from ...models import (
     VideoContent,
 )
 from ...utils.comments import comment_media_url, parse_comment_count, parse_comment_id
-from ...utils.counts import parse_rating_value
+from ...utils.counts import parse_count, parse_rating_value
 from ...utils.url import is_trusted_https_url
 from ..base import BaseParser, handle
 from . import game, post, stickers
@@ -49,6 +49,8 @@ class XiaoheiheParser(BaseParser):
 
     platform: ClassVar[Platform] = Platform(name="xiaoheihe", display_name="小黑盒")
     BASE_URL: ClassVar[str] = "https://www.xiaoheihe.cn"
+    GAME_COVER_HOSTS = ("heyboxbj.max-c.com", "cdn.max-c.com")
+    SEARCH_PAGE_SIZE = 30
 
     def __init__(self, config: PluginConfig):
         super().__init__(config)
@@ -75,6 +77,13 @@ class XiaoheiheParser(BaseParser):
             trusted_hosts=POST_IMAGE_HOSTS,
         )
         self._resources.push_async_callback(self.post_images.close)
+        self.game_covers = AiohttpDownloader(
+            config,
+            headers=self.headers,
+            proxy=self.proxy,
+            trusted_hosts=self.GAME_COVER_HOSTS,
+        )
+        self._resources.push_async_callback(self.game_covers.close)
         self._comment_sticker_sources: dict[str, MediaSource] = {}
         self.ytdlp = YtDlpDownloader(
             config, headers=self.headers, proxy=self.proxy or None
@@ -100,6 +109,137 @@ class XiaoheiheParser(BaseParser):
         if "\r" in cookies or "\n" in cookies:
             raise LoginRequiredError("Invalid Xiaoheihe Cookie header")
         return {"cookie": cookies} if cookies else {}
+
+    async def search(
+        self, keyword: str, *, page: int = 1, count: int = 10
+    ) -> list[Post]:
+        """Search Xiaoheihe posts and games in the website result order.
+
+        Args:
+            keyword: Text to search for.
+            page: One-based result page.
+            count: Candidate display count requested by the caller.
+
+        Returns:
+            Search candidates with details not yet loaded.
+
+        Raises:
+            ParseException: The search request fails or returns invalid data.
+        """
+        keyword = keyword.strip()
+        if not keyword or count <= 0 or page < 1:
+            return []
+        headers = self._cookie_headers
+        # The website advances offsets by 30; chat display counts cause repeats.
+        try:
+            context = (
+                await self._build_request_context(headers["cookie"])
+                if headers
+                else None
+            )
+            payload = await self._request_web_api(
+                "/bbs/app/api/general/search/v1",
+                {
+                    "q": keyword,
+                    "search_type": "general",
+                    "offset": (page - 1) * self.SEARCH_PAGE_SIZE,
+                    "limit": self.SEARCH_PAGE_SIZE,
+                    "is_pull_down": 0,
+                    "dw": 628,
+                },
+                context,
+                headers,
+            )
+        except (ClientError, TimeoutError, RecursionError) as exc:
+            raise ParseException("小黑盒搜索请求失败") from exc
+        match payload.get("result"):
+            case {"items": list(items)}:
+                return self._search_batch(items)
+            case _:
+                raise ParseException("小黑盒搜索响应缺少结果列表")
+
+    def _search_batch(self, items: list) -> list[Post]:
+        results: dict[str, Post] = {}
+        for item in items:
+            match item:
+                case {"type": "new_game_list", "info": {"game_list": list(rows)}}:
+                    category = "game"
+                case {"type": ("link" | "game") as category, "info": dict(info)}:
+                    rows = [info]
+                case _:
+                    continue
+            for row in rows:
+                if isinstance(row, dict) and (
+                    candidate := self._search_candidate(category, row)
+                ):
+                    results.setdefault(candidate.url, candidate)
+        return list(results.values())
+
+    def _search_candidate(self, kind: str, row: dict[str, Any]) -> Post | None:
+        is_game = kind == "game"
+        raw_id = (
+            row.get("steam_appid") or row.get("appid") or row.get("id")
+            if is_game
+            else row.get("linkid")
+        )
+        if type(raw_id) not in (int, str):
+            return None
+        item_id = str(raw_id).strip()
+        if item_id == "0" or not re.fullmatch(r"[0-9a-z]+", item_id):
+            return None
+
+        cover = None
+        if is_game:
+            game_type = row.get("game_type") or "pc"
+            if not isinstance(game_type, str) or not re.fullmatch(r"[a-z]+", game_type):
+                return None
+            url = self._canonical_game_web_url(item_id, game_type)
+            title = game.build_game_title(row)
+            image = row.get("image")
+            if (
+                isinstance(image, str)
+                and is_trusted_https_url(image, self.GAME_COVER_HOSTS)
+                and urlparse(image).hostname in self.GAME_COVER_HOSTS
+            ):
+                cover = ImageContent(
+                    self.game_covers.download(image, default_suffix=".jpg")
+                )
+        else:
+            url = f"{self.BASE_URL}/app/bbs/link/{item_id}"
+            title = next(
+                (
+                    value.strip()
+                    for value in (row.get("title"), row.get("description"))
+                    if isinstance(value, str) and value.strip()
+                ),
+                "小黑盒帖子",
+            )
+            for key in ("thumbs", "imgs", "thumb", "image"):
+                images = row.get(key)
+                for image in images if isinstance(images, list) else (images,):
+                    if isinstance(image, str) and post.is_image_url(image):
+                        cover = ImageContent(
+                            self.post_images.download(image, default_suffix=".jpg")
+                        )
+                        break
+                if cover is not None:
+                    break
+        return Post(
+            platform=self.platform,
+            source_id=item_id,
+            title=post.clean_text(
+                re.sub(r"</?em\b[^>]*>", "", title, flags=re.IGNORECASE)
+            ),
+            summary="游戏" if is_game else "社区帖子",
+            url=url,
+            cover=cover,
+            author=None if is_game else self._build_author(row),
+            timestamp=parse_count(row.get("create_at")) if not is_game else None,
+            comment_count=parse_comment_count(row.get("comment_num")),
+            view_count=parse_count(row.get("view_num", row.get("click"))),
+            like_count=parse_count(row.get("up")),
+            contents=None,
+        )
 
     @handle(
         "xiaoheihe.cn/app/bbs/link",
@@ -306,11 +446,31 @@ class XiaoheiheParser(BaseParser):
             headers={**self.headers, **cookie_headers},
             allow_redirects=not cookie_headers,
         ) as response:
+            if response.status == 401:
+                raise LoginRequiredError("小黑盒游戏页需要登录")
+            if response.status != 200:
+                raise ContentUnavailableError(
+                    f"小黑盒游戏页返回 HTTP {response.status}"
+                )
             html_text = await response.text()
-        game_root = game.extract_game_root(html_text, appid)
 
-        steam_appid = game.pick_steam_appid(game_root, appid)
+        # 新版页面只提供应用入口，详情由页面组件按平台载入。
+        if (
+            "__NUXT_DATA__" not in html_text
+            and "/@heybox-spa/website/app/" in html_text
+        ):
+            game_root = await self._fetch_game_detail(appid, game_type, cookie_headers)
+            steam_appid = (
+                game.pick_steam_appid(game_root, appid)
+                if game_type in ("pc", "steam")
+                else None
+            )
+        else:
+            game_root = game.extract_game_root(html_text, appid)
+            steam_appid = game.pick_steam_appid(game_root, appid)
         intro_root = await self._fetch_game_intro(steam_appid) if steam_appid else {}
+        if not intro_root:
+            intro_root = game_root
 
         title = game.build_game_title(game_root)
         desc = game.build_game_desc(html_text, game_root, intro_root)
@@ -422,6 +582,33 @@ class XiaoheiheParser(BaseParser):
         device_id = detail.get("deviceId") if isinstance(detail, dict) else None
         return str(device_id) if device_id else None
 
+    async def _fetch_game_detail(
+        self, appid: str, game_type: str, headers: dict[str, str]
+    ) -> dict[str, Any]:
+        if game_type in ("pc", "steam"):
+            path = "/game/get_game_detail/"
+            query = {"steam_appid": appid}
+        else:
+            path = (
+                "/game/console/get_game_detail/"
+                if game_type == "console"
+                else "/game/mobile/get_game_detail/"
+            )
+            query = {"appid": appid, "platf": game_type}
+        context = (
+            await self._build_request_context(headers["cookie"]) if headers else None
+        )
+        payload = await self._request_web_api(path, query, context, headers)
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise ParseException("小黑盒游戏详情格式无效")
+        returned_id = result.get("appid") or result.get("app_id")
+        if game_type in ("pc", "steam"):
+            returned_id = result.get("steam_appid") or returned_id
+        if str(returned_id) != appid:
+            raise ParseException("小黑盒游戏详情与所选游戏不匹配")
+        return result
+
     async def _fetch_game_intro(self, steam_appid: int) -> dict[str, Any]:
         cookie_headers = self._cookie_headers
         async with self.session.get(
@@ -434,7 +621,13 @@ class XiaoheiheParser(BaseParser):
                 payload = await response.json(content_type=None)
             except ValueError as exc:
                 raise ParseException("小黑盒游戏简介接口返回非 JSON") from exc
-        if not isinstance(payload, dict) or payload.get("status") != "ok":
+        if not isinstance(payload, dict):
+            return {}
+        if payload.get("status") == "show_captcha":
+            raise VerificationRequiredError("小黑盒游戏简介需要验证")
+        if payload.get("status") == "login":
+            raise LoginRequiredError("小黑盒游戏简介需要登录")
+        if payload.get("status") != "ok":
             return {}
         result = payload.get("result")
         return result if isinstance(result, dict) else {}
@@ -442,31 +635,46 @@ class XiaoheiheParser(BaseParser):
     async def _fetch_link_tree(
         self, link_id: str, request_ctx: dict[str, str], cookie_headers: dict[str, str]
     ) -> dict[str, Any]:
-        path = "/bbs/app/link/tree"
-        params = {
+        payload = await self._request_web_api(
+            "/bbs/app/link/tree",
+            {"link_id": link_id, "owner_only": "0", "limit": 20},
+            request_ctx,
+            cookie_headers,
+        )
+        return self._extract_link(payload.get("result"))
+
+    async def _request_web_api(
+        self,
+        path: str,
+        query: dict[str, str | int],
+        request_ctx: dict[str, str] | None,
+        cookie_headers: dict[str, str],
+    ) -> dict[str, Any]:
+        params: dict[str, str | int] = {
             "os_type": "web",
             "app": "heybox",
             "client_type": "web",
             "version": "999.0.4",
-            "web_version": "2.5",
+            "web_version": "3.0",
             "x_client_type": "web",
+            "x_client_version": "",
             "x_app": "heybox_website",
-            "heybox_id": request_ctx["heybox_id"],
             "x_os_type": "Windows",
             "device_info": "Chrome",
-            "device_id": request_ctx.get("device_id", ""),
-            "link_id": link_id,
-            "owner_only": "1",
+            **query,
             **sign_path(path),
         }
-
-        payload = await self._request_post_api(
+        cookies = None
+        if request_ctx is not None:
+            params["heybox_id"] = request_ctx["heybox_id"]
+            params["device_id"] = request_ctx.get("device_id", "")
+            cookies = {"x_xhh_tokenid": request_ctx["x_xhh_tokenid"]}
+        return await self._request_post_api(
             path,
             params=params,
-            cookies={"x_xhh_tokenid": request_ctx["x_xhh_tokenid"]},
+            cookies=cookies,
             headers={**self.headers, **cookie_headers},
         )
-        return self._extract_link(payload.get("result"))
 
     async def _fetch_guest_link(self, link_id: str) -> dict[str, Any]:
         path = "/bbs/app/link/web/view"
@@ -507,6 +715,10 @@ class XiaoheiheParser(BaseParser):
         ) as response:
             if response.status == 401:
                 raise LoginRequiredError("Xiaoheihe requires valid Cookie credentials")
+            if response.status != 200:
+                raise ContentUnavailableError(
+                    f"小黑盒 {path} 返回 HTTP {response.status}"
+                )
             try:
                 payload = await response.json(content_type=None)
             except ValueError as exc:
@@ -514,8 +726,10 @@ class XiaoheiheParser(BaseParser):
         if not isinstance(payload, dict):
             raise ParseException(f"小黑盒 {path} 接口返回的数据格式无效")
         status = payload.get("status")
+        if status == "login":
+            raise LoginRequiredError("小黑盒需要重新登录")
         if status == "show_captcha":
-            raise VerificationRequiredError("小黑盒要求完成验证码验证后才能访问帖子")
+            raise VerificationRequiredError("小黑盒要求完成验证码验证")
         if status != "ok":
             message = payload.get("msg")
             if isinstance(message, str) and "私密内容" in message:

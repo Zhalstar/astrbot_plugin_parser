@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from ...exception import ParseException
+from ...utils.url import is_trusted_https_url
 
 
 def extract_game_root(html_text: str, appid: str) -> dict[str, Any]:
@@ -286,6 +287,8 @@ def extract_game_images(game: dict[str, Any], html_text: str) -> list[str]:
         if isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):
+                    if item.get("type") == "movie":
+                        continue
                     for nested_key in ("url", "image", "img", "src"):
                         add(item.get(nested_key))
                 else:
@@ -327,11 +330,22 @@ def extract_game_videos(
     files = re.findall(
         r'https?://[^"\'\s<>]+\.(?:mp4|mov)(?:\?[^"\'\s<>]*)?', html_text, re.I
     )
-    return [
-        (url, video_cover)
-        for url in dict.fromkeys([primary, *playlists, *files])
-        if url
-    ]
+    entries = {url: video_cover for url in [primary, *playlists, *files] if url}
+    # The newer site stores trailers and screenshots together.
+    # Each trailer has its own cover image.
+    if isinstance(screenshots := game.get("screenshots"), list):
+        for item in screenshots:
+            match item:
+                case {"type": "movie", "url": str(url)} if is_trusted_https_url(
+                    url, ("steamstatic.com", "max-c.com")
+                ):
+                    thumbnail = item.get("thumbnail")
+                    if not isinstance(thumbnail, str) or not is_trusted_https_url(
+                        thumbnail, ("steamstatic.com", "max-c.com")
+                    ):
+                        thumbnail = None
+                    entries.setdefault(url, thumbnail)
+    return list(entries.items())
 
 
 def _extract_company_text(items: Any) -> str:
