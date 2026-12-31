@@ -53,6 +53,15 @@ from .steam_cdn import (
 )
 from .unpack import collect_wallpaper_assets
 
+AGE_RATING_EVERYONE = "Everyone"
+AGE_RATING_QUESTIONABLE = "Questionable"
+AGE_RATING_MATURE = "Mature"
+ALL_AGE_RATINGS = (AGE_RATING_EVERYONE, AGE_RATING_QUESTIONABLE, AGE_RATING_MATURE)
+DEFAULT_AGE_RATINGS = (AGE_RATING_EVERYONE,)
+_AGE_RATING_CANONICAL = {
+    "everyone": AGE_RATING_EVERYONE,
+    "questionable": AGE_RATING_QUESTIONABLE,
+}
 MATURE_TAGS = frozenset({"mature", "adult only", "adult", "hentai", "nsfw"})
 MATURE_DESCRIPTORS = frozenset({3, 4})  # AdultOnlySexualContent / FrequentViolence
 PRIMARY_TYPE_TAGS = ("Scene", "Video", "Web", "Application")
@@ -204,6 +213,41 @@ def _is_mature(raw_tags: tuple[str, ...], raw_descriptors: object) -> bool:
     return False
 
 
+def _classify_age_rating(
+    raw_tags: tuple[str, ...], raw_descriptors: object
+) -> str | None:
+    """Classify a Workshop item into Everyone / Questionable / Mature (or None)."""
+    if _is_mature(raw_tags, raw_descriptors):
+        return AGE_RATING_MATURE
+    if any(tag.lower() == "questionable" for tag in raw_tags):
+        return AGE_RATING_QUESTIONABLE
+    if any(tag.lower() == "everyone" for tag in raw_tags):
+        return AGE_RATING_EVERYONE
+    return None
+
+
+def _is_age_rating_allowed(
+    raw_tags: tuple[str, ...],
+    raw_descriptors: object,
+    allowed_ratings: tuple[str, ...],
+) -> bool:
+    rating = _classify_age_rating(raw_tags, raw_descriptors)
+    if rating == AGE_RATING_MATURE:
+        return False
+    if rating is None:
+        return AGE_RATING_EVERYONE in allowed_ratings
+    return rating in allowed_ratings
+
+
+def _age_rating_query_filters(
+    allowed_ratings: tuple[str, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Build Steam Workshop (requiredtags, excludedtags) for selected age ratings."""
+    excluded = tuple(r for r in ALL_AGE_RATINGS if r not in allowed_ratings)
+    required = allowed_ratings if len(allowed_ratings) == 1 else ()
+    return required, excluded
+
+
 def _parse_ssr_browse(html: str) -> list[dict[str, Any]]:
     """Extract workshop_browse results from Steam React SSR data."""
     soup = BeautifulSoup(html, "html.parser")
@@ -276,7 +320,7 @@ class WallpaperParser(BaseParser):
         )
         self._resources.push_async_callback(self.downloader.close)
         self._search_cache: OrderedDict[
-            tuple[str, int, int], tuple[float, tuple[Post, ...]]
+            tuple[str, int, int, tuple[str, ...]], tuple[float, tuple[Post, ...]]
         ] = OrderedDict()
         self._download_sem = asyncio.Semaphore(2)
         self._item_locks: dict[str, asyncio.Lock] = {}
@@ -290,19 +334,37 @@ class WallpaperParser(BaseParser):
     def _item_cfg(self) -> Any:
         return getattr(self.cfg.parser, "wallpaper", None)
 
+    def _allowed_age_ratings(self) -> tuple[str, ...]:
+        raw = getattr(self._item_cfg(), "age_ratings", None)
+        if isinstance(raw, (list, tuple, set)):
+            selected = {
+                _AGE_RATING_CANONICAL[item.strip().lower()]
+                for item in raw
+                if isinstance(item, str)
+                and item.strip().lower() in _AGE_RATING_CANONICAL
+            }
+            ordered = tuple(r for r in ALL_AGE_RATINGS if r in selected)
+            if ordered:
+                return ordered
+        return DEFAULT_AGE_RATINGS
+
     def _community_headers(self) -> dict[str, str]:
         headers = self.headers.copy()
         if cookie := extract_web_cookies(self.cfg.get_cookies("wallpaper")):
             headers["Cookie"] = cookie
         return headers
 
-    def _cache_get(self, key: tuple[str, int, int]) -> list[Post] | None:
+    def _cache_get(
+        self, key: tuple[str, int, int, tuple[str, ...]]
+    ) -> list[Post] | None:
         cached = self._search_cache.get(key)
         if cached is not None and cached[0] > monotonic():
             return list(cached[1])
         return None
 
-    def _cache_put(self, key: tuple[str, int, int], rows: list[Post]) -> None:
+    def _cache_put(
+        self, key: tuple[str, int, int, tuple[str, ...]], rows: list[Post]
+    ) -> None:
         self._search_cache[key] = (monotonic() + self.SEARCH_CACHE_TTL, tuple(rows))
         self._search_cache.move_to_end(key)
         if len(self._search_cache) > self.SEARCH_CACHE_SIZE:
@@ -313,7 +375,9 @@ class WallpaperParser(BaseParser):
             return ImageContent(self.downloader.download(url, default_suffix=".jpg"))
         return None
 
-    def _item_to_candidate(self, row: dict[str, Any]) -> Post | None:
+    def _item_to_candidate(
+        self, row: dict[str, Any], allowed_ratings: tuple[str, ...]
+    ) -> Post | None:
         pubfile_id = str(row.get("publishedfileid") or "").strip()
         if not pubfile_id.isdigit():
             return None
@@ -321,7 +385,9 @@ class WallpaperParser(BaseParser):
         if not title:
             return None
         tags = _extract_tags(row.get("tags"))
-        if _is_mature(tags, row.get("content_descriptorids")):
+        if not _is_age_rating_allowed(
+            tags, row.get("content_descriptorids"), allowed_ratings
+        ):
             return None
 
         file_size = _parse_int(row.get("file_size"))
@@ -356,23 +422,32 @@ class WallpaperParser(BaseParser):
         if not keyword or count < 1:
             return []
         page = max(1, page)
-        key = (keyword, page, count)
+        allowed_ratings = self._allowed_age_ratings()
+        key = (keyword, page, count, allowed_ratings)
         if (cached := self._cache_get(key)) is not None:
             return cached
 
         api_key = str(getattr(self._item_cfg(), "steam_api_key", None) or "").strip()
         if api_key:
-            results = await self._search_via_api(keyword, page, count, api_key)
+            results = await self._search_via_api(
+                keyword, page, count, api_key, allowed_ratings
+            )
         else:
-            results = await self._search_via_browse(keyword, page)
+            results = await self._search_via_browse(keyword, page, allowed_ratings)
 
         if results:
             self._cache_put(key, results)
         return results
 
     async def _search_via_api(
-        self, keyword: str, page: int, count: int, api_key: str
+        self,
+        keyword: str,
+        page: int,
+        count: int,
+        api_key: str,
+        allowed_ratings: tuple[str, ...],
     ) -> list[Post]:
+        required_tags, excluded_tags = _age_rating_query_filters(allowed_ratings)
         params: dict[str, Any] = {
             "key": api_key,
             "appid": self.APP_ID,
@@ -386,6 +461,12 @@ class WallpaperParser(BaseParser):
             "return_metadata": "true",
             "language": 6,  # schinese
         }
+        for idx, tag in enumerate(required_tags):
+            params[f"requiredtags[{idx}]"] = tag
+        for idx, tag in enumerate(excluded_tags):
+            params[f"excludedtags[{idx}]"] = tag
+        for idx, desc_id in enumerate(sorted(MATURE_DESCRIPTORS)):
+            params[f"excluded_content_descriptors[{idx}]"] = desc_id
         url = f"https://{self.API_HOST}/IPublishedFileService/QueryFiles/v1/"
         try:
             async with self.session.get(url, params=params, headers=self.headers) as resp:
@@ -399,22 +480,30 @@ class WallpaperParser(BaseParser):
             return []
         posts: list[Post] = []
         for row in details:
-            if isinstance(row, dict) and (post := self._item_to_candidate(row)):
+            if isinstance(row, dict) and (
+                post := self._item_to_candidate(row, allowed_ratings)
+            ):
                 posts.append(post)
         return posts
 
-    async def _search_via_browse(self, keyword: str, page: int) -> list[Post]:
-        query = urlencode(
-            {
-                "appid": self.APP_ID,
-                "searchtext": keyword,
-                "browsesort": "textsearch",
-                "section": "readytouseitems",
-                "actualsort": "textsearch",
-                "p": page,
-                "l": "schinese",
-            }
-        )
+    async def _search_via_browse(
+        self, keyword: str, page: int, allowed_ratings: tuple[str, ...]
+    ) -> list[Post]:
+        required_tags, excluded_tags = _age_rating_query_filters(allowed_ratings)
+        query_params: dict[str, Any] = {
+            "appid": self.APP_ID,
+            "searchtext": keyword,
+            "browsesort": "textsearch",
+            "section": "readytouseitems",
+            "actualsort": "textsearch",
+            "p": page,
+            "l": "schinese",
+        }
+        for idx, tag in enumerate(required_tags):
+            query_params[f"requiredtags[{idx}]"] = tag
+        for idx, tag in enumerate(excluded_tags):
+            query_params[f"excludedtags[{idx}]"] = tag
+        query = urlencode(query_params)
         url = f"https://{self.COMMUNITY_HOST}/workshop/browse/?{query}"
         html, _ = await fetch_public_page(
             self.session,
@@ -427,7 +516,7 @@ class WallpaperParser(BaseParser):
             return self._fallback_parse_browse_html(html)
         posts: list[Post] = []
         for row in rows:
-            if post := self._item_to_candidate(row):
+            if post := self._item_to_candidate(row, allowed_ratings):
                 posts.append(post)
         return posts
 
@@ -481,8 +570,16 @@ class WallpaperParser(BaseParser):
 
         title = str(details.get("title") or "").strip() or f"Wallpaper {pubfile_id}"
         tags = _extract_tags(details.get("tags"))
-        if _is_mature(tags, details.get("content_descriptors")):
+        allowed_ratings = self._allowed_age_ratings()
+        rating = _classify_age_rating(tags, details.get("content_descriptors"))
+        if rating == AGE_RATING_MATURE:
             raise ContentUnavailableError("限制级壁纸已被插件过滤")
+        if not _is_age_rating_allowed(
+            tags, details.get("content_descriptors"), allowed_ratings
+        ):
+            raise ContentUnavailableError(
+                f"当前年龄分级设置未允许解析 {rating or AGE_RATING_EVERYONE} 分级壁纸"
+            )
 
         file_size = _parse_int(details.get("file_size"))
         preview_url = str(details.get("preview_url") or "").strip()

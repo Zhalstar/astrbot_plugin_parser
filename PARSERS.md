@@ -389,8 +389,9 @@ yt-dlp 请求成功结束后，插件保存服务端下发的 Cookie 更新，�
 
 ## Wallpaper
 
-支持 Wallpaper（Steam 创意工坊 AppID `431960`）公开链接解析、关键词搜索、评论区与可选的壁纸本体下载。平台默认关闭，且默认走插件配置的代理；限制级（Mature/Adult）内容已被过滤。
+支持 Wallpaper（Steam 创意工坊 AppID `431960`）公开链接解析、关键词搜索、评论区与可选的壁纸本体下载。平台默认关闭，且默认走插件配置的代理。
 
+- **年龄分级过滤**：提供 `age_ratings` 多选配置，可选 `Everyone`（全年龄）与 `Questionable`（家长指导），**默认仅勾选 `Everyone`**；`Mature`（成人/限制级）始终过滤。搜索时同步向 Steam 透传 `requiredtags` / `excludedtags`（API 搜索同时排除限制级内容描述符），并在搜索结果与详情解析阶段做本地兜底校验。
 - **免登录搜索与预览**：使用 `Wallpaper搜索 <关键词>` 或在 WebUI 选择 Wallpaper，默认免 API Key 读取创意工坊公开搜索页（按相关性排序），卡片优先展示文件体积、类型与分辨率；填写 `steam_api_key` 后优先调用官方 `IPublishedFileService/QueryFiles/v1/`。详情通过免 Key 的 `ISteamRemoteStorage/GetPublishedFileDetails/v1/` 获取元数据，再读取公开工坊页补全作者、头像、完整简介和评论。
 - **评论与翻页**：遵循全局「评论请求数量」，解析阶段保留页面内嵌的全部公开评论；页面未嵌评论或需查看更多页时，通过公开的 `/comment/PublishedFile_Public/render/` 接口读取并在 WebUI 支持续页加载。
 - **本体下载（默认关闭）**：需在「解析器 → Wallpaper」中显式开启「下载壁纸本体」（`download_source`），并使用已购买 Wallpaper Engine 的 Steam 账号在「平台管理」或聊天发送 `扫码登录 wallpaper` 完成登录（也可在 Cookies 中填入 `{"account_name":"...","refresh_token":"..."}`）。扫码登录全流程仅发送 1 张二维码，轮询时静默跟进 Steam 轮换的 `client_id` 避免聊天刷屏；未扫码 60 秒后过期，已扫码后保留至少 30 秒确认时间，服务端返回过期或拒绝等终止状态会提前结束，临时性 `EResult` 会在轮询窗口内有限次重试。视频壁纸通过 `MediaSource` 按需延迟下载；Scene 场景壁纸开启 `unpack_scene` 后会自动解包 `.pkg`/`.tex` 提取主背景图与音频，下载目录按版本缓存并自动 LRU 淘汰，超限（`network.source_max_size`）时自动跳过本体仅展示预览。

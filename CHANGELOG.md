@@ -1,3 +1,7 @@
+## 未发布
+
+- Wallpaper 新增年龄分级多选配置（`age_ratings`，可选 `Everyone` / `Questionable`，默认仅 `Everyone` 全年龄，`Mature` 始终过滤），搜索请求同步向 Steam 透传标签过滤参数并在解析阶段按分级校验。
+
 ## v2.4.7
 
 - 新增 Wallpaper（Steam 创意工坊 AppID `431960`）解析与搜索支持（默认关闭）。支持免登录按相关性搜索公开壁纸、详情预览、评论与 WebUI 评论翻页；可选开启本体下载并支持 Steam 扫码登录、纯 Python CM/CDN 下载（视频按需加载）与 Scene `.pkg`/`.tex` 解包。

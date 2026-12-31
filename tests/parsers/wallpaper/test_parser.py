@@ -92,6 +92,14 @@ async def test_search_ssr_parses_results_and_filters_mature(
             "tags": [{"tag": "Mature", "display_name": "Mature"}],
             "content_descriptorids": [3],
         },
+        {
+            "publishedfileid": "1003",
+            "creator": "76561198000000003",
+            "title": "Questionable Item",
+            "preview_url": "https://images.steamusercontent.com/ugc/3/C/",
+            "tags": [{"tag": "Questionable", "display_name": "Questionable"}],
+            "content_descriptorids": [],
+        },
     ]
     http.get.side_effect = [body_response(_make_ssr_html(items))]
 
@@ -113,6 +121,82 @@ async def test_search_ssr_parses_results_and_filters_mature(
     called_url = http.get.call_args.args[0]
     assert "browsesort=textsearch" in called_url
     assert "actualsort=textsearch" in called_url
+    assert "requiredtags%5B0%5D=Everyone" in called_url
+    assert "excludedtags%5B0%5D=Questionable" in called_url
+    assert "excludedtags%5B1%5D=Mature" in called_url
+
+
+@pytest.mark.asyncio
+async def test_search_and_parse_age_ratings_questionable_option(
+    make_parser, http, response, body_response
+):
+    items = [
+        {
+            "publishedfileid": "1001",
+            "title": "All Ages",
+            "preview_url": "https://images.steamusercontent.com/ugc/1/A/",
+            "tags": [{"tag": "Everyone"}],
+        },
+        {
+            "publishedfileid": "1003",
+            "title": "Questionable Swimsuit",
+            "preview_url": "https://images.steamusercontent.com/ugc/3/C/",
+            "tags": [{"tag": "Questionable"}],
+        },
+        {
+            "publishedfileid": "1002",
+            "title": "Blocked Mature",
+            "preview_url": "https://images.steamusercontent.com/ugc/2/B/",
+            "tags": [{"tag": "Mature"}],
+        },
+    ]
+
+    # Default Everyone-only blocks Questionable on parse
+    strict_parser = make_parser(WallpaperParser)
+    http.post.side_effect = [
+        response(
+            {
+                "response": {
+                    "publishedfiledetails": [
+                        {
+                            "publishedfileid": "1003",
+                            "result": 1,
+                            "consumer_app_id": 431960,
+                            "title": "Questionable Swimsuit",
+                            "tags": [{"tag": "Questionable"}],
+                        }
+                    ]
+                }
+            }
+        )
+    ]
+    with pytest.raises(ContentUnavailableError, match="Questionable"):
+        await strict_parser.parse(
+            *strict_parser.search_url(
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=1003"
+            )
+        )
+
+    # Enabling Everyone + Questionable excludes only Mature and allows Questionable
+    q_parser = make_parser(
+        WallpaperParser, age_ratings=["Everyone", "Questionable", "Mature"]
+    )
+    http.get.side_effect = [body_response(_make_ssr_html(items))]
+    results = await q_parser.search("tifa", page=1, count=10)
+    assert [p.source_id for p in results] == ["1001", "1003"]
+    called_url = http.get.call_args.args[0]
+    assert "requiredtags" not in called_url
+    assert "excludedtags%5B0%5D=Mature" in called_url
+
+    # Questionable-only passes requiredtags[0]=Questionable and excludes Everyone & Mature
+    only_q = make_parser(WallpaperParser, age_ratings=["Questionable"])
+    http.get.side_effect = [body_response(_make_ssr_html(items))]
+    results_q = await only_q.search("tifa", page=1, count=10)
+    assert [p.source_id for p in results_q] == ["1003"]
+    q_url = http.get.call_args.args[0]
+    assert "requiredtags%5B0%5D=Questionable" in q_url
+    assert "excludedtags%5B0%5D=Everyone" in q_url
+    assert "excludedtags%5B1%5D=Mature" in q_url
 
 
 @pytest.mark.asyncio
@@ -145,7 +229,13 @@ async def test_search_via_steam_api(make_parser, http, response):
     assert len(results) == 1
     assert results[0].source_id == "2002"
     assert results[0].title == "API Wallpaper"
-    assert http.get.call_args.kwargs["params"]["query_type"] == 12
+    params = http.get.call_args.kwargs["params"]
+    assert params["query_type"] == 12
+    assert params["requiredtags[0]"] == "Everyone"
+    assert params["excludedtags[0]"] == "Questionable"
+    assert params["excludedtags[1]"] == "Mature"
+    assert params["excluded_content_descriptors[0]"] == 3
+    assert params["excluded_content_descriptors[1]"] == 4
 
 
 @pytest.mark.asyncio

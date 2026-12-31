@@ -1496,6 +1496,18 @@
                         "hint": "开启本体下载时生效，自动解包 .pkg/.tex 提取主要背景图与音频。",
                         "type": "bool",
                         "default": true
+                    },
+                    "age_ratings": {
+                        "description": "年龄分级",
+                        "hint": "允许搜索与解析的创意工坊分级，可选：Everyone（全年龄）、Questionable（家长指导）。默认仅全年龄；Mature 限制级始终过滤。",
+                        "type": "list",
+                        "options": [
+                            "Everyone",
+                            "Questionable"
+                        ],
+                        "default": [
+                            "Everyone"
+                        ]
                     }
                 }
             }
@@ -1747,7 +1759,10 @@
                 "cookies": "",
                 "steam_api_key": "",
                 "download_source": false,
-                "unpack_scene": true
+                "unpack_scene": true,
+                "age_ratings": [
+                    "Everyone"
+                ]
             }
         ]
     }
