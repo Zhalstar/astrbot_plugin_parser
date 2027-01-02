@@ -83,6 +83,7 @@ _✨ 万能解析 ✨_
 | <img src="views/parser/logos/wallpaper.png" width="16" height="16" alt=""> Wallpaper | ✅* | ✅ | ✅ | ✅ | ✅ |需登录已购 wallpaper 的 steam 账号 |
 | <img src="views/parser/logos/telegram.png" width="16" height="16" alt=""> Telegram | ✅ | ✅ | ❌ | ❌ | ✅ | [私密链接](PARSERS.md#telegram)默认关闭，需单独开启并登录 |
 | <img src="views/parser/logos/qzone.png" width="16" height="16" alt=""> QQ空间 | ✅ | ✅ | ✅ | ✅ | — | 按QQ号查说说，通过OneBot自动获取登录态 |
+| 微步云沙箱 | 🚫 | ✅ | 🚫 | 🚫 | — | 仅解析公开样本报告，免登录 |
 
 > 视频和图文按平台可解析的内容形态标注。评论指评论区正文解析能力。搜索指按关键词搜索能力。扫码指扫码登录能力
 

@@ -441,3 +441,9 @@ Issue 和 Merge Request 从匿名 REST API 获取原始标题、Markdown 正文�
 使用 `QQ空间搜索 <QQ号>` 或在插件 WebUI 选择 QQ 空间，可以按 QQ 号查看说说。搜索使用输入中的第一段连续数字，例如 `QQ空间搜索 QQ号 123456789`。通过 OneBot 登录态或手填 QQ 空间 Cookie 请求说说列表，按接口顺序分页展示当前账号可见的说说。点选后通过说说详情接口请求完整正文、媒体和已配置采集的评论。
 
 实现见 [qzone/](core/parsers/qzone/)。测试见 [解析](tests/parsers/qzone/test_parser.py)、[API](tests/parsers/qzone/test_api.py)。
+
+## 微步云沙箱
+
+支持解析 `s.threatbook.com/report/file/<文件哈希>` 公开样本报告，哈希支持 MD5、SHA1 和 SHA256。免登录读取判定与样本概览、文件哈希、引擎检出结果、静态分析（压缩包内文件）、动态行为特征、进程列表、释放文件、内存文件与运行截图。仅调用 `s.threatbook.com` 的匿名公开接口，不保存 Cookie，不提供登录流程；报告不存在、接口提示无报告或请求异常时提示不可用，可选接口失败时保留已有概览。默认启用。
+
+实现见 [threatbook.py](core/parsers/threatbook.py)。测试见 [解析](tests/parsers/test_threatbook.py)。

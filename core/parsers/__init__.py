@@ -27,6 +27,7 @@ from .shipinhao import ShipinhaoParser
 from .steam import SteamParser
 from .taptap import TapTapParser
 from .telegram import TelegramParser
+from .threatbook import ThreatBookParser
 from .tieba import TiebaParser
 from .tiktok import TikTokParser
 from .toutiao import ToutiaoParser
@@ -84,4 +85,5 @@ __all__ = [
     "WallpaperParser",
     "TelegramParser",
     "QZoneParser",
+    "ThreatBookParser",
 ]

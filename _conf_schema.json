@@ -1588,6 +1588,21 @@
                         "default": ""
                     }
                 }
+            },
+            "threatbook": {
+                "name": "微步云沙箱",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": false
+                    }
+                }
             }
         },
         "default": [
@@ -1848,6 +1863,11 @@
                 "enable": true,
                 "use_proxy": false,
                 "cookies": ""
+            },
+            {
+                "__template_key": "threatbook",
+                "enable": true,
+                "use_proxy": false
             }
         ]
     }
