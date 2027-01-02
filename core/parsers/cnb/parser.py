@@ -7,6 +7,7 @@ import re
 from datetime import UTC, datetime
 from html import unescape
 from itertools import zip_longest
+from pathlib import Path
 from re import Match
 from typing import Any, ClassVar
 from urllib.parse import quote, urljoin
@@ -24,6 +25,7 @@ from ...models import (
     CommentThread,
     Content,
     MarkdownContent,
+    MediaSource,
     Platform,
     Post,
     TextContent,
@@ -57,6 +59,7 @@ _SEARCH_SUMMARY_LENGTH = 200
 _SEARCH_TAG = re.compile(r"<[^>]*>")
 _REVIEW_STATES_WITHOUT_BODY = frozenset({"approved", "changes_requested"})
 _MARKDOWN = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+_NPC_AVATAR_PATH = Path(__file__).with_name("npc_avatar.png")
 
 
 def _clean_search_text(value: object) -> str:
@@ -800,6 +803,9 @@ class CNBParser(BaseParser):
         avatar = None
         if avatar_url and is_trusted_https_url(avatar_url, ("cnb.cool",)):
             avatar = self.downloader.download(avatar_url, default_suffix=suffix)
+        if avatar is None:
+            # CNB 网页对未配置头像的 OCI NPC 也只展示通用 NPC 图标。
+            avatar = MediaSource.from_path(_NPC_AVATAR_PATH)
         return Author(display_name, avatar=avatar, source_id=npc_name)
 
     @staticmethod
@@ -842,7 +848,7 @@ class CNBParser(BaseParser):
                     f"{encoded_path}?max_in_byte=10485760",
                     suffix,
                 )
-        if channel:
+        if channel and channel.casefold() != "oci":
             return (
                 f"{_ORIGIN}/ai/{quote(channel, safe='')}/avatar",
                 ".png",

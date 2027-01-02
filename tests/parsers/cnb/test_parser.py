@@ -875,3 +875,42 @@ async def test_cnb_oci_npc_authors_keep_npc_tag_and_ignore_work_mode_only(
         "?max_in_byte=10485760"
     ) in avatar_urls
     assert http.get.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cnb_oci_npc_without_avatar_uses_npc_icon_fallback(
+    make_parser, http, body_response, downloader
+):
+    parser = make_parser(CNBParser)
+    parser.cfg.collection.max_comments = 5
+    review = _review_activity("41", "changes_requested", "评审正文")
+    review["payload"]["author_user_context"] = {
+        "channel": "oci",
+        "npc.name": "门下侍中",
+        "npc.slug": "i.o/x",
+        "npc.sha": "ec0840294f93acb0251bcd65fc0a31edfc4fbdbf",
+        "npc.work_mode": True,
+    }
+    http.get.side_effect = [
+        body_response(
+            json.dumps(
+                _pull_payload(
+                    comment_count=0, review_count=1, review_comment_count=0
+                )
+            )
+        ),
+        body_response(json.dumps([review])),
+    ]
+
+    post = await parser.parse(*parser.search_url(PULL_URL))
+
+    assert post.comments[0].author == "门下侍中 NPC"
+    avatar = post.comments[0].avatar
+    assert avatar is not None
+    assert avatar.path is not None
+    assert avatar.path.name == "npc_avatar.png"
+    assert avatar.path.is_file()
+    assert all(
+        call.args[0] != "https://cnb.cool/ai/oci/avatar"
+        for call in downloader.download.call_args_list
+    )
