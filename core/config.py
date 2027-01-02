@@ -132,46 +132,46 @@ class ParserItem(ConfigNode):
 
 
 class ParserConfig(ConfigNodeContainer):
-    acfun: ParserItem
-    allcpp: ParserItem
     bilibili: ParserItem
     douyin: ParserItem
-    fanqie: ParserItem
-    hongguo: ParserItem
-    github: ParserItem
-    instagram: ParserItem
     kuaishou: ParserItem
-    miyoushe: ParserItem
-    nga: ParserItem
-    pixiv: ParserItem
-    tiktok: ParserItem
-    weibo: ParserItem
-    weishi: ParserItem
-    x: ParserItem
-    xiaoheihe: ParserItem
-    zhihu: ParserItem
-    xiaohongshu: ParserItem
-    youtube: ParserItem
     shipinhao: ParserItem
+    weishi: ParserItem
+    hongguo: ParserItem
+    acfun: ParserItem
+    tiktok: ParserItem
+    youtube: ParserItem
+    xiaohongshu: ParserItem
+    weibo: ParserItem
     qzone: ParserItem
     qqchannel: ParserItem
-    tieba: ParserItem
+    instagram: ParserItem
+    x: ParserItem
+    telegram: ParserItem
     wechat_article: ParserItem
-    steam: ParserItem
-    v2ex: ParserItem
-    hupu: ParserItem
-    cnblogs: ParserItem
+    fanqie: ParserItem
     toutiao: ParserItem
-    douban: ParserItem
-    cnb: ParserItem
     csdn: ParserItem
-    gitee: ParserItem
-    gitlab: ParserItem
-    linuxdo: ParserItem
-    lofter: ParserItem
+    cnblogs: ParserItem
+    xiaoheihe: ParserItem
+    zhihu: ParserItem
+    tieba: ParserItem
+    douban: ParserItem
+    nga: ParserItem
     taptap: ParserItem
     coolapk: ParserItem
-    telegram: ParserItem
+    miyoushe: ParserItem
+    hupu: ParserItem
+    linuxdo: ParserItem
+    v2ex: ParserItem
+    allcpp: ParserItem
+    pixiv: ParserItem
+    lofter: ParserItem
+    github: ParserItem
+    gitee: ParserItem
+    gitlab: ParserItem
+    cnb: ParserItem
+    steam: ParserItem
     wallpaper: ParserItem
 
     def __init__(self, nodes: list[dict[str, Any]]):

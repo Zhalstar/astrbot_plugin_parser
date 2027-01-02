@@ -18,49 +18,81 @@ _✨ 万能解析 ✨_
 
 **图例**　✅ 插件已支持 · ❌ 插件未适配 · 🚫 平台无此类内容或功能 · ✅* 需登录态 · ✅† 支持实况图 · — 无需登录
 
-| 平台 | 视频 | 图文 | 评论区 | 搜索 | 扫码登录 | 备注 |
+### 视频
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| B站 | ✅ | ✅† | ✅ | ✅ | ✅ | 部分高清画质需登录；支持 Toy 互动作品 |
-| 抖音 | ✅ | ✅† | ✅ | ✅* | ✅ | 直播仅展示房间信息 |
-| 快手 | ✅ | ✅† | ✅ | ✅* | ✅ | 搜索需网页版登录态，可扫码或填写 Cookie |
-| 小红书 | ✅ | ✅† | ✅ | ✅* | ✅ | 搜索图文和视频笔记 |
-| 小黑盒 | ✅ | ✅† | ✅ | ❌ | ✅ |  |
-| 微博 | ✅ | ✅† | ✅ | ✅ | ✅ | 游客可搜首页，后续页需登录 |
-| 知乎 | ✅ | ✅* | ✅* | ✅* | ✅ | 容易触发风控；搜索需网页版 Cookie |
-| QQ空间 | ✅ | ✅ | ✅ | ✅ | — | 按QQ号查说说，通过OneBot自动获取登录态 |
-| 视频号 | ✅* | ✅* | ❌ | ❌ | ✅ | 短链需腾讯元宝登录态 |
-| 公众号 | ✅ | ✅ | ❌ | ❌ | — |  |
-| 腾讯频道 | ✅ | ✅ | ✅ | ✅ | — | 搜索公开帖子 |
-| 微视 | ✅ | 🚫 | ✅ | ❌ | — | 评论取首批一级回复 |
-| 贴吧 | ✅* | ✅* | ✅* | ✅ | ✅ |  |
-| 番茄小说 | 🚫 | ❌ | ❌ | ❌ | — | 作品与章节信息预览 |
-| 红果 | ✅ | 🚫 | ✅ | ❌ | — | 仅限游客可播放的分集 |
-| 今日头条 | ✅ | ✅ | ✅ | ✅ | — | 搜索公开图文；仅展示一级评论 |
-| 豆瓣 | 🚫 | ✅ | ✅ | ✅ | — |  |
-| Acfun | ✅ | ✅ | ✅ | ✅ | — |  |
-| CPP | 🚫 | ✅ | ✅ | ✅ | ❌ | 一些展品需要登录 |
-| Pixiv | 🚫 | ✅ | ✅ | ✅ | — | R18 内容已被限制 |
-| 老福特 | ✅ | ✅ | ✅ | ✅ | — | 画师圈子的平台，按标签搜索 |
-| NGA | 🚫 | ✅ | ✅ | ✅ | — | 搜索限指定版块近期标题 |
-| TapTap | ✅ | ✅ | ✅ | ✅ | — | 搜索社区动态和视频帖 |
-| 酷安 | 🚫 | ✅ | ✅ | ❌ | — | 公开动态和评论首屏经酷安 1s 读取 |
-| 米游社 | ✅ | ✅ | ✅ | ✅ | — |  |
-| 虎扑 | ✅ | ✅ | ✅ | ✅ | — | |
-| CSDN | 🚫 | ✅ | ✅ | ✅ | ✅ | 支持微信和 CSDN App 扫码登录；仅展示一级评论 |
-| 博客园 | ✅ | ✅ | ❌ | ✅* | 🚫 | 搜索反复触发人机验证时可填写 `zzk-captcha` |
-| LinuxDO | 🚫 | ✅ | ✅ | ✅ | 🚫 | 建议 `curl_cffi>=0.18.0` |
-| GitHub | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue、PR 和 Discussions |
-| Gitee | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue 和 Pull Request |
-| GitLab | 🚫 | ✅ | ✅ | ✅ | — | GitLab.com 公开项目、Issue 和 Merge Request |
-| CNB | 🚫 | ✅ | ✅ | ✅ | ✅ | 仅限公开仓库，保留 NPC 作者标识 |
-| Tiktok | ✅ | ✅ | ❌ | ❌ | — | 海外抖音 |
-| Instagram | ✅* | ✅* | ❌ | ❌ | ❌ | Stories 需要 Cookie |
-| X | ✅ | ✅ | ✅ | ❌ | — | 通过 FxTwitter 解析，评论取首批 |
-| YouTube | ✅* | ✅ | ✅ | ✅ | 🚫 | 图文支持公开社区帖，部分视频需要 Cookie |
-| V2EX | 🚫 | ✅ | ✅ | ✅ | — | 搜索经 SoV2EX 索引 |
-| Steam | ✅ | ✅ | ✅ | ✅ | — | 商店游戏搜索、商店页及玩家评测 |
-| Wallpaper | ✅* | ✅ | ✅ | ✅ | ✅ | 创意工坊搜索与预览；本体下载默认关闭，需登录已购账号 |
-| Telegram | ✅ | ✅ | ❌ | ❌ | ✅ | [私密链接](PARSERS.md#telegram)默认关闭，需单独开启并登录 |
+| <img src="views/parser/logos/bilibili.png" width="16" height="16" alt=""> B站 | ✅ | ✅† | ✅ | ✅ | ✅ | 部分高清画质需登录；支持 Toy 互动作品 |
+| <img src="views/parser/logos/douyin.png" width="16" height="16" alt=""> 抖音 | ✅ | ✅† | ✅ | ✅* | ✅ | 直播仅展示房间信息 |
+| <img src="views/parser/logos/kuaishou.png" width="16" height="16" alt=""> 快手 | ✅ | ✅† | ✅ | ✅* | ✅ | 搜索需网页版登录态，可扫码或填写 Cookie |
+| <img src="views/parser/logos/shipinhao.png" width="16" height="16" alt=""> 视频号 | ✅* | ✅* | ❌ | ❌ | ✅ | 短链需腾讯元宝登录态 |
+| <img src="views/parser/logos/weishi.png" width="16" height="16" alt=""> 微视 | ✅ | 🚫 | ✅ | ❌ | — | 评论取首批一级回复 |
+| <img src="views/parser/logos/hongguo.png" width="16" height="16" alt=""> 红果 | ✅ | 🚫 | ✅ | ❌ | — | 仅限游客可播放的分集 |
+| <img src="views/parser/logos/acfun.png" width="16" height="16" alt=""> Acfun | ✅ | ✅ | ✅ | ✅ | — |  |
+| <img src="views/parser/logos/tiktok.png" width="16" height="16" alt=""> Tiktok | ✅ | ✅ | ❌ | ❌ | — | 海外抖音 |
+| <img src="views/parser/logos/youtube.png" width="16" height="16" alt=""> YouTube | ✅* | ✅ | ✅ | ✅ | 🚫 | 图文支持公开社区帖，部分视频需要 Cookie |
+
+### 社交
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/xiaohongshu.png" width="16" height="16" alt=""> 小红书 | ✅ | ✅† | ✅ | ✅* | ✅ | 搜索图文和视频笔记 |
+| <img src="views/parser/logos/weibo.png" width="16" height="16" alt=""> 微博 | ✅ | ✅† | ✅ | ✅ | ✅ | 游客可搜首页，后续页需登录 |
+| <img src="views/parser/logos/qzone.png" width="16" height="16" alt=""> QQ空间 | ✅ | ✅ | ✅ | ✅ | — | 按QQ号查说说，通过OneBot自动获取登录态 |
+| <img src="views/parser/logos/qqchannel.png" width="16" height="16" alt=""> 腾讯频道 | ✅ | ✅ | ✅ | ✅ | — | 搜索公开帖子 |
+| <img src="views/parser/logos/instagram.png" width="16" height="16" alt=""> Instagram | ✅* | ✅* | ❌ | ❌ | ❌ | Stories 需要 Cookie |
+| <img src="views/parser/logos/x.png" width="16" height="16" alt=""> X | ✅ | ✅ | ✅ | ❌ | — | 通过 FxTwitter 解析，评论取首批 |
+| <img src="views/parser/logos/telegram.png" width="16" height="16" alt=""> Telegram | ✅ | ✅ | ❌ | ❌ | ✅ | [私密链接](PARSERS.md#telegram)默认关闭，需单独开启并登录 |
+
+### 阅读
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/wechat_article.png" width="16" height="16" alt=""> 公众号 | ✅ | ✅ | ❌ | ❌ | — |  |
+| <img src="views/parser/logos/fanqie.png" width="16" height="16" alt=""> 番茄小说 | 🚫 | ❌ | ❌ | ❌ | — | 作品与章节信息预览 |
+| <img src="views/parser/logos/toutiao.png" width="16" height="16" alt=""> 今日头条 | ✅ | ✅ | ✅ | ✅ | — | 搜索公开图文；仅展示一级评论 |
+| <img src="views/parser/logos/csdn.png" width="16" height="16" alt=""> CSDN | 🚫 | ✅ | ✅ | ✅ | ✅ | 支持微信和 CSDN App 扫码登录；仅展示一级评论 |
+| <img src="views/parser/logos/cnblogs.png" width="16" height="16" alt=""> 博客园 | ✅ | ✅ | ❌ | ✅* | 🚫 | 搜索反复触发人机验证时可填写 `zzk-captcha` |
+
+### 社区
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/xiaoheihe.png" width="16" height="16" alt=""> 小黑盒 | ✅ | ✅† | ✅ | ❌ | ✅ |  |
+| <img src="views/parser/logos/zhihu.png" width="16" height="16" alt=""> 知乎 | ✅ | ✅* | ✅* | ✅* | ✅ | 容易触发风控；搜索需网页版 Cookie |
+| <img src="views/parser/logos/tieba.png" width="16" height="16" alt=""> 贴吧 | ✅* | ✅* | ✅* | ✅ | ✅ |  |
+| <img src="views/parser/logos/douban.png" width="16" height="16" alt=""> 豆瓣 | 🚫 | ✅ | ✅ | ✅ | — |  |
+| <img src="views/parser/logos/nga.png" width="16" height="16" alt=""> NGA | 🚫 | ✅ | ✅ | ✅ | — | 搜索限指定版块近期标题 |
+| <img src="views/parser/logos/taptap.png" width="16" height="16" alt=""> TapTap | ✅ | ✅ | ✅ | ✅ | — | 搜索社区动态和视频帖 |
+| <img src="views/parser/logos/coolapk.png" width="16" height="16" alt=""> 酷安 | 🚫 | ✅ | ✅ | ❌ | — | 公开动态和评论首屏经酷安 1s 读取 |
+| <img src="views/parser/logos/miyoushe.png" width="16" height="16" alt=""> 米游社 | ✅ | ✅ | ✅ | ✅ | — |  |
+| <img src="views/parser/logos/hupu.png" width="16" height="16" alt=""> 虎扑 | ✅ | ✅ | ✅ | ✅ | — | |
+| <img src="views/parser/logos/linuxdo.png" width="16" height="16" alt=""> LinuxDO | 🚫 | ✅ | ✅ | ✅ | 🚫 | 建议 `curl_cffi>=0.18.0` |
+| <img src="views/parser/logos/v2ex.png" width="16" height="16" alt=""> V2EX | 🚫 | ✅ | ✅ | ✅ | — | 搜索经 SoV2EX 索引 |
+
+### 创作
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/allcpp.png" width="16" height="16" alt=""> CPP | 🚫 | ✅ | ✅ | ✅ | ❌ | 一些展品需要登录 |
+| <img src="views/parser/logos/pixiv.png" width="16" height="16" alt=""> Pixiv | 🚫 | ✅ | ✅ | ✅ | — | R18 内容已被限制 |
+| <img src="views/parser/logos/lofter.png" width="16" height="16" alt=""> 老福特 | ✅ | ✅ | ✅ | ✅ | — | 画师圈子的平台，按标签搜索 |
+
+### 代码
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/github.png" width="16" height="16" alt=""> GitHub | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue、PR 和 Discussions |
+| <img src="views/parser/logos/gitee.png" width="16" height="16" alt=""> Gitee | 🚫 | ✅ | ✅ | ✅ | — | 公开仓库、Issue 和 Pull Request |
+| <img src="views/parser/logos/gitlab.png" width="16" height="16" alt=""> GitLab | 🚫 | ✅ | ✅ | ✅ | — | GitLab.com 公开项目、Issue 和 Merge Request |
+| <img src="views/parser/logos/cnb.png" width="16" height="16" alt=""> CNB | 🚫 | ✅ | ✅ | ✅ | ✅ | 仅限公开仓库，保留 NPC 作者标识 |
+
+### 商店
+
+| 平台 | 视频 | 图文 | 评论 | 搜索 | 扫码 | 备注 |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| <img src="views/parser/logos/steam.png" width="16" height="16" alt=""> Steam | ✅ | ✅ | ✅ | ✅ | — | 商店游戏搜索、商店页及玩家评测 |
+| <img src="views/parser/logos/wallpaper.png" width="16" height="16" alt=""> Wallpaper | ✅* | ✅ | ✅ | ✅ | ✅ | 创意工坊搜索与预览；本体下载默认关闭，需登录已购账号 |
 
 > 视频和图文按平台可独立分享的内容形态标注。评论指评论区正文解析。搜索指插件的关键词搜索能力。
 
@@ -90,7 +122,7 @@ _✨ 万能解析 ✨_
 
 安装后，直接发送已启用平台的链接即可解析。需要启用其他平台或登录时，在 AstrBot 控制台打开「万能解析」→「平台管理」。登录方式依平台而定，可扫码或填写 Cookie。各平台的登录要求见[适配矩阵](#-介绍)。
 
-默认启用 B 站、抖音、快手、小红书、小黑盒、微博、知乎、公众号和 GitHub。
+首次初始化时，适配矩阵中的全部平台默认启用。
 
 | 想调整什么 | 在插件设置里找 |
 | --- | --- |

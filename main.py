@@ -43,34 +43,34 @@ from .core.web_controller import WebController
 SEARCH_COMMANDS = {
     "B站搜索": "bilibili",
     "抖音搜索": "douyin",
-    "小红书搜索": "xiaohongshu",
-    "A站搜索": "acfun",
     "快手搜索": "kuaishou",
+    "A站搜索": "acfun",
+    "YouTube搜索": "youtube",
+    "小红书搜索": "xiaohongshu",
     "微博搜索": "weibo",
-    "Pixiv搜索": "pixiv",
-    "老福特搜索": "lofter",
-    "CPP搜索": "allcpp",
+    "QQ空间搜索": "qzone",
     "腾讯频道搜索": "qqchannel",
+    "今日头条搜索": "toutiao",
+    "CSDN搜索": "csdn",
+    "博客园搜索": "cnblogs",
+    "知乎搜索": "zhihu",
+    "贴吧搜索": "tieba",
+    "豆瓣搜索": "douban",
     "NGA搜索": "nga",
+    "TapTap搜索": "taptap",
     "米游社搜索": "miyoushe",
     "虎扑搜索": "hupu",
-    "贴吧搜索": "tieba",
-    "CSDN搜索": "csdn",
-    "CNB搜索": "cnb",
-    "博客园搜索": "cnblogs",
-    "豆瓣搜索": "douban",
+    "LinuxDO搜索": "linuxdo",
+    "V2EX搜索": "v2ex",
+    "CPP搜索": "allcpp",
+    "Pixiv搜索": "pixiv",
+    "老福特搜索": "lofter",
     "Github搜索": "github",
     "Gitee搜索": "gitee",
     "Gitlab搜索": "gitlab",
+    "CNB搜索": "cnb",
     "Steam搜索": "steam",
     "Wallpaper搜索": "wallpaper",
-    "TapTap搜索": "taptap",
-    "YouTube搜索": "youtube",
-    "V2EX搜索": "v2ex",
-    "LinuxDO搜索": "linuxdo",
-    "今日头条搜索": "toutiao",
-    "知乎搜索": "zhihu",
-    "QQ空间搜索": "qzone",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name
@@ -594,10 +594,10 @@ class ParserPlugin(Star):
             keyword(string): Search phrase for the media. For LOFTER, use a tag.
                 For QQ Zone, include the QQ number of the account.
             platform(string): Optional platform ID or display name, matched
-                case-insensitively. Supported IDs are acfun, allcpp, bilibili,
-                csdn, douban, douyin, gitee, github, gitlab, hupu, kuaishou,
-                linuxdo, lofter, miyoushe, nga, pixiv, qqchannel, qzone, steam,
-                taptap, wallpaper, and weibo.
+                case-insensitively. Supported IDs are bilibili, douyin, kuaishou, acfun,
+                weibo, qzone, qqchannel, csdn, douban, nga, taptap, miyoushe, hupu,
+                linuxdo, allcpp, pixiv, lofter, github, gitee, gitlab, steam, and
+                wallpaper.
                 Only enabled platforms can be searched. When omitted, searches
                 enabled platforms in configured order and returns the first
                 non-empty batch.

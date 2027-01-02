@@ -149,6 +149,66 @@ url = "https://v.kuaishou.com/KJ8piAZ8"
 desc = "九张快手实况照片，用于检查动态片段与原图配对和原始顺序。"
 url = "https://v.kuaishou.com/K9ZLZuba"
 
+[shipinhao.short_link]
+desc = "识别视频号分享短链，获取预览参数后解析视频。"
+url = "https://weixin.qq.com/sph/AuCZlx1A3C"
+
+[shipinhao.browser_link]
+desc = "识别浏览器复制的视频号长链接。"
+url = "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AuCZlx1A3C"
+
+[shipinhao.picture_post]
+desc = "微信视频号图文分享短链，用于测试正文和图片解析。"
+url = "https://weixin.qq.com/sph/AKYKNxmZVb"
+
+[weishi.short_link]
+desc = "微视视频分享短链"
+url = "https://video.weishi.qq.com/5D41bben"
+live = true
+media = "video"
+
+[weishi.share_page]
+desc = "微视视频分享页"
+url = "https://isee.weishi.qq.com/ws/app-pages/share/index.html?wxplay=1&id=7BHJE5R6Z1VZLexao"
+
+[hongguo.series]
+desc = "《谁把我仙侠游戏退出键扣了3D版第六季》官网详情页，默认解析第 1 集。"
+url = "https://hongguoduanju.com/detail?series_id=7709868517012540478"
+
+[hongguo.short_link]
+desc = "《凡人百世书第七季》红果分享短链，解析第 1 集。"
+url = "https://novelquickapp.com/s/P-6PsHeJXz8/"
+
+[acfun.video]
+desc = "从稿件页提取视频播放列表。"
+url = "https://www.acfun.cn/v/ac49074211"
+
+[acfun.moment]
+desc = "社区动态正文和图片解析，重复图片只保留一张。"
+url = "https://m.acfun.cn/communityCircle/moment/5149844"
+
+[tiktok.video]
+desc = "短视频（H.264）"
+url = "https://www.tiktok.com/@pokemonlife22/video/7059698374567611694"
+
+[tiktok.photo_short_link]
+desc = "短链跳到照片集后使用图文接口。"
+url = "https://vt.tiktok.com/ZS5BPSg49/"
+
+[youtube.video]
+desc = "YouTube 测试视频"
+url = "https://youtu.be/wH65b_4kTHA"
+
+[youtube.watch]
+desc = "解析 YouTube 标准观看页链接。"
+url = "https://www.youtube.com/watch?v=DVt13wPJqmw"
+
+[youtube.community_post]
+desc = "YouTube 官方图文帖，包含公开评论。"
+url = "https://www.youtube.com/post/UgkxMR8C4So-ZCHg_Ygv7Ldext53svEy57Xq"
+media = "img"
+live = true
+
 [xiaohongshu.explore]
 desc = "视频笔记网页。"
 url = "https://www.xiaohongshu.com/explore/69ca6c4f000000001a020ca9?xsec_token=CBYDbUYJ2XiyYP1PiUgexCZq9G2moOzzH3P_K7f6iBRPc%3D&xsec_source=app_share"
@@ -170,16 +230,6 @@ desc = "解析并下载小红书分享短链中的图片，供人工检查水印
 url = "https://xhslink.com/o/A6HnFnUSFeK"
 live = true
 media = "img"
-
-# Source: LC9999216/Clip-to-Markdown, commit 8c3004b.
-
-[xiaoheihe.post]
-desc = "解析帖子并保留正文图片的插入位置。"
-url = "https://www.xiaoheihe.cn/app/bbs/link/187550351"
-
-[xiaoheihe.post_share]
-desc = "从社区帖子分享链接读取帖子 ID。"
-url = "https://www.xiaoheihe.cn/bbs/post_share?link_id=31607282a342"
 
 [weibo.status]
 desc = "移动端博文与转发原文。"
@@ -217,22 +267,6 @@ url = "https://card.weibo.com/article/m/show/id/2309404962180771742222"
 desc = "从网页入口解析文章并保留图文顺序。"
 url = "https://weibo.com/ttarticle/p/show?id=2309404962180771742222"
 
-[zhihu.article]
-desc = "解析带分享参数的专栏，覆盖长文按图文顺序转发和 API 兜底。"
-url = "https://zhuanlan.zhihu.com/p/2042634867461051063?utm_source=share"
-
-[zhihu.question]
-desc = "问题页首条回答被截断时重新获取完整正文。"
-url = "https://www.zhihu.com/question/22164041"
-
-[zhihu.answer]
-desc = "回答页访问失败时从 API 获取回答和问题信息。"
-url = "https://www.zhihu.com/question/22164041/answer/148128347"
-
-[zhihu.pin]
-desc = "从想法 API 提取正文和图片。"
-url = "https://www.zhihu.com/pin/2064649194275714554"
-
 [qzone.public_share]
 desc = "公开 QQ 空间说说，用于验证正文、图片和评论解析。"
 url = "https://mobile.qzone.qq.com/l?a=311&banner_type=0&feed_action_domain_type=1&i=4277bd189b6b6b6a5b3e0100&sharetag=e10061dc-fa8c-11f1-a5eb-5254004610ce&u=415070018&sg=84&jumptoqzone=1&loginfrom=4&g=1502"
@@ -241,17 +275,65 @@ url = "https://mobile.qzone.qq.com/l?a=311&banner_type=0&feed_action_domain_type
 desc = "QQ 空间「空友爱看」卡片的说说链接，用于验证分享链接识别。"
 url = "https://mobile.qzone.qq.com/l?a=311&banner_type=1&feed_action_domain_type=3&i=3163c9e39d28fd6aedc30400&sharetag=1e3de01a-02b0-11f2-9a4a-525400694753&u=3821626161&sg=84&jumptoqzone=1&loginfrom=4&g=1502"
 
-[shipinhao.short_link]
-desc = "识别视频号分享短链，获取预览参数后解析视频。"
-url = "https://weixin.qq.com/sph/AuCZlx1A3C"
+[qqchannel.phira_post]
+desc = "Phira 频道公开帖子，包含视频。"
+url = "https://pd.qq.com/g/r48eajexth/post/B_0498d869e7f90d001441152208621974300X60"
+live = true
+media = "video"
 
-[shipinhao.browser_link]
-desc = "识别浏览器复制的视频号长链接。"
-url = "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AuCZlx1A3C"
+[instagram.carousel]
+desc = "保留轮播帖中图片和视频的原始顺序。"
+url = "https://www.instagram.com/p/BtOvDOfhvRr/?img_index=2"
 
-[shipinhao.picture_post]
-desc = "微信视频号图文分享短链，用于测试正文和图片解析。"
-url = "https://weixin.qq.com/sph/AKYKNxmZVb"
+[x.status]
+desc = "解析带分享参数的 X 图文帖。"
+url = "https://x.com/fortnitegame/status/1870484479980052921?s=46"
+
+[x.legacy_mobile_status]
+desc = "旧域名帖子链接"
+url = "https://mobile.twitter.com/fortnitegame/status/1870484479980052921?s=46"
+
+[x.text]
+desc = "解析 X 纯文字帖。"
+url = "https://x.com/jack/status/20"
+
+[x.quote]
+desc = "解析 X 引用帖及原帖中的配图。"
+url = "https://x.com/miratsu169/status/2100143798215114806"
+
+[x.nested_quote]
+desc = "解析 X 帖子中的两层引用。"
+url = "https://x.com/elonmusk/status/2137039826394497513"
+live = true
+reference_ids = ["2137031338368848324", "2136611598852845871"]
+
+[x.gif]
+desc = "解析 X 帖子中的 GIF 动图。"
+url = "https://x.com/guan0724cn/status/2133765318459965864"
+
+[telegram.public_post]
+desc = "Telegram 官方公开频道帖子。"
+url = "https://t.me/telegram/1"
+
+[telegram.public_single]
+desc = "带 single 参数的公开帖子链接。"
+url = "https://t.me/s/telegram/2?single"
+
+[telegram.photo]
+desc = "Telegram 官方频道的图文帖。"
+url = "https://t.me/telegram/457"
+media = "img"
+live = true
+
+[telegram.video]
+desc = "网页预览含播放器兼容提示的公开视频。"
+url = "https://t.me/telegram/459"
+media = "video"
+live = true
+
+[telegram.preview]
+desc = "带 single 参数的网页预览链接。"
+url = "https://t.me/s/telegram/457?single"
 
 [wechat_article.public_article]
 desc = "微信公众号图文测试贴"
@@ -269,36 +351,6 @@ url = "https://mp.weixin.qq.com/s/Jh6yi4MC-RkY-BCVBgr_mA"
 live = true
 media = "video"
 
-[qqchannel.phira_post]
-desc = "Phira 频道公开帖子，包含视频。"
-url = "https://pd.qq.com/g/r48eajexth/post/B_0498d869e7f90d001441152208621974300X60"
-live = true
-media = "video"
-
-[weishi.short_link]
-desc = "微视视频分享短链"
-url = "https://video.weishi.qq.com/5D41bben"
-live = true
-media = "video"
-
-[weishi.share_page]
-desc = "微视视频分享页"
-url = "https://isee.weishi.qq.com/ws/app-pages/share/index.html?wxplay=1&id=7BHJE5R6Z1VZLexao"
-
-[tieba.thread]
-desc = "植物大战僵尸吧公开帖子《轨道读本提要 V3.0》。"
-url = "https://tieba.baidu.com/p/5288403187"
-
-[tieba.image_thread]
-desc = "贴吧图文帖。"
-url = "https://tieba.baidu.com/p/11057962847"
-media = "img"
-
-[tieba.wallpaper_gallery]
-desc = "贴吧桌面壁纸分享，检查图集顺序和逐张下载。"
-url = "https://tieba.baidu.com/p/11005795100"
-media = "img"
-
 [fanqie.book]
 desc = "番茄小说公开作品详情。"
 url = "https://fanqienovel.com/page/7593728930708737086"
@@ -306,14 +358,6 @@ url = "https://fanqienovel.com/page/7593728930708737086"
 [fanqie.chapter]
 desc = "番茄小说公开章节详情。"
 url = "https://fanqienovel.com/reader/7593728952833688126"
-
-[hongguo.series]
-desc = "《谁把我仙侠游戏退出键扣了3D版第六季》官网详情页，默认解析第 1 集。"
-url = "https://hongguoduanju.com/detail?series_id=7709868517012540478"
-
-[hongguo.short_link]
-desc = "《凡人百世书第七季》红果分享短链，解析第 1 集。"
-url = "https://novelquickapp.com/s/P-6PsHeJXz8/"
 
 [toutiao.article]
 desc = "今日头条公开文章。"
@@ -328,6 +372,73 @@ desc = "今日头条公开游戏视频。"
 url = "https://m.toutiao.com/video/7711527149354385955/"
 live = true
 media = "video"
+
+[csdn.article]
+desc = "CSDN 博客文章测试帖"
+url = "https://blog.csdn.net/coderroad/article/details/149424765"
+live = true
+
+[csdn.code]
+desc = "CSDN Prism Python 代码块和表格测试文章。"
+url = "https://blog.csdn.net/qq_34121513/article/details/166950628"
+live = true
+code_language = "python"
+table_shapes = [[8, 3], [5, 5], [5, 3]]
+
+[cnblogs.article]
+desc = "博客园 TreeSet 源码分析文章。"
+url = "https://www.cnblogs.com/skywang12345/p/3311268.html"
+
+[cnblogs.formula]
+desc = "博客园公式渲染测试文章。"
+url = "https://www.cnblogs.com/iris-water/p/24006465"
+
+[cnblogs.video]
+desc = "博客园内嵌 WebM 视频和表格测试文章。"
+url = "https://www.cnblogs.com/netcasewqs/p/23930914"
+live = true
+media = "video"
+table_shapes = [[10, 4]]
+
+# Source: LC9999216/Clip-to-Markdown, commit 8c3004b.
+
+[xiaoheihe.post]
+desc = "解析帖子并保留正文图片的插入位置。"
+url = "https://www.xiaoheihe.cn/app/bbs/link/187550351"
+
+[xiaoheihe.post_share]
+desc = "从社区帖子分享链接读取帖子 ID。"
+url = "https://www.xiaoheihe.cn/bbs/post_share?link_id=31607282a342"
+
+[zhihu.article]
+desc = "解析带分享参数的专栏，覆盖长文按图文顺序转发和 API 兜底。"
+url = "https://zhuanlan.zhihu.com/p/2042634867461051063?utm_source=share"
+
+[zhihu.question]
+desc = "问题页首条回答被截断时重新获取完整正文。"
+url = "https://www.zhihu.com/question/22164041"
+
+[zhihu.answer]
+desc = "回答页访问失败时从 API 获取回答和问题信息。"
+url = "https://www.zhihu.com/question/22164041/answer/148128347"
+
+[zhihu.pin]
+desc = "从想法 API 提取正文和图片。"
+url = "https://www.zhihu.com/pin/2064649194275714554"
+
+[tieba.thread]
+desc = "植物大战僵尸吧公开帖子《轨道读本提要 V3.0》。"
+url = "https://tieba.baidu.com/p/5288403187"
+
+[tieba.image_thread]
+desc = "贴吧图文帖。"
+url = "https://tieba.baidu.com/p/11057962847"
+media = "img"
+
+[tieba.wallpaper_gallery]
+desc = "贴吧桌面壁纸分享，检查图集顺序和逐张下载。"
+url = "https://tieba.baidu.com/p/11005795100"
+media = "img"
 
 [douban.movie]
 desc = "《肖申克的救赎》豆瓣电影条目。"
@@ -350,34 +461,6 @@ desc = "预览正文含内嵌图片的豆瓣移动端小组帖。"
 url = "https://m.douban.com/group/topic/472573751"
 live = true
 media = "img"
-
-[acfun.video]
-desc = "从稿件页提取视频播放列表。"
-url = "https://www.acfun.cn/v/ac49074211"
-
-[acfun.moment]
-desc = "社区动态正文和图片解析，重复图片只保留一张。"
-url = "https://m.acfun.cn/communityCircle/moment/5149844"
-
-[allcpp.work]
-desc = "CPP 后花园公开图文。"
-url = "https://www.allcpp.cn/w/6030824.do"
-
-[allcpp.exhibit]
-desc = "试阅接口拒绝访问时仍能解析展品封面。"
-url = "https://www.allcpp.cn/d/1749197.do"
-
-[allcpp.short_link]
-desc = "识别 icp.red 展品短链。"
-url = "https://icp.red/WmBvrs8XK"
-
-[pixiv.novel]
-desc = "识别小说链接并保留原始正文。"
-url = "https://www.pixiv.net/novel/show.php?id=29789175"
-
-[pixiv.illustration]
-desc = "公开插画"
-url = "https://www.pixiv.net/artworks/100000000"
 
 [nga.thread]
 desc = "带页码的主题链接仍能提取主题 ID，解析首帖和图片。"
@@ -449,36 +532,45 @@ url = "https://m.hupu.com/bbs/37927471.html"
 desc = "从移动端分享页解析虎扑主帖。"
 url = "https://m.hupu.com/bbs-share/639669147.html"
 
-[csdn.article]
-desc = "CSDN 博客文章测试帖"
-url = "https://blog.csdn.net/coderroad/article/details/149424765"
-live = true
-
-[csdn.code]
-desc = "CSDN Prism Python 代码块和表格测试文章。"
-url = "https://blog.csdn.net/qq_34121513/article/details/166950628"
-live = true
-code_language = "python"
-table_shapes = [[8, 3], [5, 5], [5, 3]]
-
-[cnblogs.article]
-desc = "博客园 TreeSet 源码分析文章。"
-url = "https://www.cnblogs.com/skywang12345/p/3311268.html"
-
-[cnblogs.formula]
-desc = "博客园公式渲染测试文章。"
-url = "https://www.cnblogs.com/iris-water/p/24006465"
-
-[cnblogs.video]
-desc = "博客园内嵌 WebM 视频和表格测试文章。"
-url = "https://www.cnblogs.com/netcasewqs/p/23930914"
-live = true
-media = "video"
-table_shapes = [[10, 4]]
-
 [linuxdo.topic]
 desc = "Linux DO 主题链接。"
 url = "https://linux.do/t/topic/3281768"
+
+[v2ex.topic]
+desc = "V2EX 公开主题。"
+url = "https://www.v2ex.com/t/1246997"
+
+[allcpp.work]
+desc = "CPP 后花园公开图文。"
+url = "https://www.allcpp.cn/w/6030824.do"
+
+[allcpp.exhibit]
+desc = "试阅接口拒绝访问时仍能解析展品封面。"
+url = "https://www.allcpp.cn/d/1749197.do"
+
+[allcpp.short_link]
+desc = "识别 icp.red 展品短链。"
+url = "https://icp.red/WmBvrs8XK"
+
+[pixiv.novel]
+desc = "识别小说链接并保留原始正文。"
+url = "https://www.pixiv.net/novel/show.php?id=29789175"
+
+[pixiv.illustration]
+desc = "公开插画"
+url = "https://www.pixiv.net/artworks/100000000"
+
+[lofter.photo]
+desc = "公开图片帖，含图集和文字配文。"
+url = "https://luchenchena.lofter.com/post/1faf7c47_34cbb4c8e"
+live = true
+media = "img"
+
+[lofter.video]
+desc = "公开视频帖，含 MP4 播放地址和封面。"
+url = "https://xinjinjumin7556782.lofter.com/post/ab6e054f_34d1bf8aa"
+live = true
+media = "video"
 
 [github.repository]
 desc = "GitHub 公开仓库主页。"
@@ -530,73 +622,16 @@ url = "https://gitlab.com/inkscape/inkscape/-/merge_requests/8257"
 live = true
 media = "img"
 
-[lofter.photo]
-desc = "公开图片帖，含图集和文字配文。"
-url = "https://luchenchena.lofter.com/post/1faf7c47_34cbb4c8e"
-live = true
-media = "img"
-
-[lofter.video]
-desc = "公开视频帖，含 MP4 播放地址和封面。"
-url = "https://xinjinjumin7556782.lofter.com/post/ab6e054f_34d1bf8aa"
-live = true
-media = "video"
-
-[tiktok.video]
-desc = "短视频（H.264）"
-url = "https://www.tiktok.com/@pokemonlife22/video/7059698374567611694"
-
-[tiktok.photo_short_link]
-desc = "短链跳到照片集后使用图文接口。"
-url = "https://vt.tiktok.com/ZS5BPSg49/"
-
-[instagram.carousel]
-desc = "保留轮播帖中图片和视频的原始顺序。"
-url = "https://www.instagram.com/p/BtOvDOfhvRr/?img_index=2"
-
-[x.status]
-desc = "解析带分享参数的 X 图文帖。"
-url = "https://x.com/fortnitegame/status/1870484479980052921?s=46"
-
-[x.legacy_mobile_status]
-desc = "旧域名帖子链接"
-url = "https://mobile.twitter.com/fortnitegame/status/1870484479980052921?s=46"
-
-[x.text]
-desc = "解析 X 纯文字帖。"
-url = "https://x.com/jack/status/20"
-
-[x.quote]
-desc = "解析 X 引用帖及原帖中的配图。"
-url = "https://x.com/miratsu169/status/2100143798215114806"
-
-[x.nested_quote]
-desc = "解析 X 帖子中的两层引用。"
-url = "https://x.com/elonmusk/status/2137039826394497513"
-live = true
-reference_ids = ["2137031338368848324", "2136611598852845871"]
-
-[x.gif]
-desc = "解析 X 帖子中的 GIF 动图。"
-url = "https://x.com/guan0724cn/status/2133765318459965864"
-
-[youtube.video]
-desc = "YouTube 测试视频"
-url = "https://youtu.be/wH65b_4kTHA"
-
-[youtube.watch]
-desc = "解析 YouTube 标准观看页链接。"
-url = "https://www.youtube.com/watch?v=DVt13wPJqmw"
-
-[youtube.community_post]
-desc = "YouTube 官方图文帖，包含公开评论。"
-url = "https://www.youtube.com/post/UgkxMR8C4So-ZCHg_Ygv7Ldext53svEy57Xq"
+[cnb.issue]
+desc = "CNB 公开 Issue，包含正文图片与评论。"
+url = "https://cnb.cool/cnb/feedback/-/issues/1"
 media = "img"
 live = true
 
-[v2ex.topic]
-desc = "V2EX 公开主题。"
-url = "https://www.v2ex.com/t/1246997"
+[cnb.pull_request]
+desc = "CNB 公开 Pull Request，包含评论、审查与行内评论。"
+url = "https://cnb.cool/v5.0/npc/-/pulls/86"
+live = true
 
 [steam.store]
 desc = "《黑神话：悟空》Steam 商店页，包含截图、预告片和玩家评测。"
@@ -610,38 +645,3 @@ live = true
 [wallpaper.workshop_alt]
 desc = "Wallpaper Engine workshop 路径且 id 不在首位。"
 url = "https://steamcommunity.com/workshop/filedetails/?l=schinese&id=1425503532"
-
-[telegram.public_post]
-desc = "Telegram 官方公开频道帖子。"
-url = "https://t.me/telegram/1"
-
-[telegram.public_single]
-desc = "带 single 参数的公开帖子链接。"
-url = "https://t.me/s/telegram/2?single"
-
-[telegram.photo]
-desc = "Telegram 官方频道的图文帖。"
-url = "https://t.me/telegram/457"
-media = "img"
-live = true
-
-[telegram.video]
-desc = "网页预览含播放器兼容提示的公开视频。"
-url = "https://t.me/telegram/459"
-media = "video"
-live = true
-
-[telegram.preview]
-desc = "带 single 参数的网页预览链接。"
-url = "https://t.me/s/telegram/457?single"
-
-[cnb.issue]
-desc = "CNB 公开 Issue，包含正文图片与评论。"
-url = "https://cnb.cool/cnb/feedback/-/issues/1"
-media = "img"
-live = true
-
-[cnb.pull_request]
-desc = "CNB 公开 Pull Request，包含评论、审查与行内评论。"
-url = "https://cnb.cool/v5.0/npc/-/pulls/86"
-live = true

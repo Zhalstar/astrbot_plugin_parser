@@ -161,7 +161,7 @@ astrbot_plugin_parser/
 参考实现：
 
 - 单文件解析器：[基类](core/parsers/base.py) · [NGA](core/parsers/nga.py)
-- 多模块解析器：[知乎](core/parsers/zhihu/parser.py) · [B 站](core/parsers/bilibili/parser.py) · [抖音](core/parsers/douyin/parser.py)
+- 多模块解析器：[B 站](core/parsers/bilibili/parser.py) · [抖音](core/parsers/douyin/parser.py) · [知乎](core/parsers/zhihu/parser.py)
 
 ### 2. 注册解析器
 
@@ -182,8 +182,7 @@ astrbot_plugin_parser/
 在 `parsers_template.default` 数组中添加初始条目，将 `__template_key` 设为对应平台的模板键。AstrBot 首次创建插件配置或补齐缺失的解析器列表时会填入这组条目。已有列表会保留，包括手动清空的列表。可在 AstrBot 插件设置的「解析器」中添加或启用平台。 [配置 Schema](_conf_schema.json)
 
 - 每个条目都显式填写布尔值 `enable`。新增平台一律填 `"enable": false`，用户可按需启用。
-- 默认启用名单限于国内普通用户日常分享链接的主流平台。
-- 主要面向特定圈子或专业用途的平台，以及常用链接依赖代理、额外登录态或独立服务的平台，默认填 `"enable": false`。
+- 当前适配矩阵中的平台均已设置为默认启用。
 - 调整启用名单时，在 PR 中说明平台的日常使用场景，以及新用户能否用公开链接直接解析，再同步更新 README 的配置说明。
 
 ### 5. 添加测试并更新说明
