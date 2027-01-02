@@ -441,3 +441,9 @@ Issue 和 Merge Request 从匿名 REST API 获取原始标题、Markdown 正文�
 使用 `QQ空间搜索 <QQ号>` 或在插件 WebUI 选择 QQ 空间，可以按 QQ 号查看说说。搜索使用输入中的第一段连续数字，例如 `QQ空间搜索 QQ号 123456789`。通过 OneBot 登录态或手填 QQ 空间 Cookie 请求说说列表，按接口顺序分页展示当前账号可见的说说。点选后通过说说详情接口请求完整正文、媒体和已配置采集的评论。
 
 实现见 [qzone/](core/parsers/qzone/)。测试见 [解析](tests/parsers/qzone/test_parser.py)、[API](tests/parsers/qzone/test_api.py)。
+
+## 360沙箱云
+
+支持解析 `ata.360.net/report/<任务ID>` 公开报告，免登录读取报告概览、标签、进程列表、静态/行为特征与运行截图。仅调用 `ata.360.net` 公开接口，不保存 Cookie，也不提供登录流程；不存在、未公开分享或接口异常时提示不可用。默认启用。
+
+实现见 [ata360.py](core/parsers/ata360.py)。测试见 [解析](tests/parsers/test_ata360.py)。

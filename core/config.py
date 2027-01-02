@@ -173,6 +173,7 @@ class ParserConfig(ConfigNodeContainer):
     wallpaper: ParserItem
     telegram: ParserItem
     qzone: ParserItem
+    ata360: ParserItem
 
     def __init__(self, nodes: list[dict[str, Any]]):
         super().__init__(nodes, item_cls=ParserItem)

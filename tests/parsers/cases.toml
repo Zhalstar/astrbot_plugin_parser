@@ -645,3 +645,7 @@ url = "https://mobile.qzone.qq.com/l?a=311&banner_type=0&feed_action_domain_type
 [qzone.friend_recommendation]
 desc = "QQ 空间「空友爱看」卡片的说说链接，用于验证分享链接识别。"
 url = "https://mobile.qzone.qq.com/l?a=311&banner_type=1&feed_action_domain_type=3&i=3163c9e39d28fd6aedc30400&sharetag=1e3de01a-02b0-11f2-9a4a-525400694753&u=3821626161&sg=84&jumptoqzone=1&loginfrom=4&g=1502"
+
+[ata360.public_report]
+desc = "360 沙箱云公开文件分析报告。"
+url = "https://ata.360.net/report/905471083288576"
